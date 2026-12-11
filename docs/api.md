@@ -1,0 +1,577 @@
+# API reference
+
+Base URL (local): `http://localhost:8000/api/v1`
+
+Interactive docs: `http://localhost:8000/docs` (Swagger UI) and `/redoc`.
+
+All endpoints except the health probes require a valid Supabase access token:
+
+```http
+Authorization: Bearer <supabase-access-token>
+```
+
+Responses are JSON. Errors follow FastAPI's `{"detail": ...}` shape; some
+operational errors add a `code`, e.g. `{"detail": "...", "code": "database_unavailable"}`.
+
+Application data (profiles, resumes, roadmaps, calendar events) is persisted in
+**Neon PostgreSQL**. Supabase is used only for authentication; the bearer token is
+verified on every protected request.
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Bad request (e.g. empty upload). |
+| `401` | Missing, invalid or expired token. |
+| `404` | Resource missing or not owned by the caller. |
+| `413` | Resume too large. |
+| `415` | Unsupported resume type. |
+| `422` | Validation failure or unreadable document. |
+| `503` | Database not configured. |
+
+---
+
+## Health and meta
+
+These live outside the versioned prefix.
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/` | No | Service name, version, docs links. |
+| `GET` | `/health` | No | Full component health. |
+| `GET` | `/health/live` | No | Cheap liveness probe. |
+| `GET` | `/api/v1/health` | No | Same payload as `/health`. |
+| `GET` | `/api/v1/health/live` | No | Same payload as `/health/live`. |
+
+`GET /health` example:
+
+```json
+{
+  "status": "ok",
+  "service": "AI Career Compass API",
+  "version": "0.1.0",
+  "environment": "development",
+  "timestamp": "2026-01-01T10:00:00Z",
+  "components": {
+    "database": {
+      "status": "connected",
+      "message": "Database reachable",
+      "configured": true
+    },
+    "authentication": {
+      "status": "configured",
+      "message": "Supabase JWT verification is configured",
+      "configured": true
+    },
+    "ai_assistant": {
+      "status": "guided",
+      "message": "Using the built-in guided career advisor",
+      "configured": false
+    }
+  }
+}
+```
+
+`status` is `ok` only when the database is connected **and** auth is configured;
+otherwise it is `degraded`.
+
+---
+
+## Auth
+
+### `GET /auth/me`
+
+Returns the verified Supabase identity.
+
+```json
+{
+  "id": "11111111-1111-1111-1111-111111111111",
+  "email": "ada@example.com",
+  "role": "authenticated",
+  "full_name": "Ada Lovelace"
+}
+```
+
+---
+
+## Profile
+
+### `GET /profiles/me`
+
+Returns the profile for the current user, creating a default row on first access
+(requires a database).
+
+```json
+{
+  "id": "11111111-1111-1111-1111-111111111111",
+  "email": "ada@example.com",
+  "full_name": "Ada Lovelace",
+  "headline": "Frontend engineer",
+  "target_role": "Frontend Developer",
+  "location": "Remote, India",
+  "bio": "Building accessible interfaces.",
+  "avatar_url": null,
+  "skills": ["React", "TypeScript", "SQL"],
+  "created_at": "2026-01-01T10:00:00Z",
+  "updated_at": "2026-01-02T10:00:00Z"
+}
+```
+
+### `PATCH /profiles/me`
+
+Partial update. Only provided fields change.
+
+```json
+{
+  "full_name": "Ada Lovelace",
+  "target_role": "Frontend Developer",
+  "skills": ["React", "TypeScript", "SQL"]
+}
+```
+
+Validation:
+
+- text lengths match the schema (name 120, headline 160, bio 2000)
+- `avatar_url` must be `http(s)://` or `null`
+- skills are trimmed, de-duplicated case-insensitively, capped at 50 items and
+  80 characters each
+
+---
+
+## Resumes
+
+### `POST /resumes/analyze`
+
+`multipart/form-data` with a single field named `file`.
+
+- Allowed extensions: `.pdf`, `.docx`, `.txt`, `.md`
+- Maximum size: `MAX_RESUME_SIZE_MB` (default 5 MB)
+- The file is parsed in memory; the original is not stored
+
+```bash
+curl -X POST http://localhost:8000/api/v1/resumes/analyze \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@resume.pdf"
+```
+
+Response:
+
+```json
+{
+  "id": "22222222-2222-2222-2222-222222222222",
+  "filename": "resume.pdf",
+  "analyzed_at": "2026-01-01T10:00:00Z",
+  "persisted": true,
+  "analysis": {
+    "ats_score": 78,
+    "grade": "Strong",
+    "summary": "Clear structure with room to sharpen impact statements.",
+    "sections": [{ "name": "Experience", "present": true }],
+    "skills": {
+      "detected": ["React", "TypeScript", "SQL"],
+      "matched": ["React", "TypeScript"],
+      "missing": ["Testing"]
+    },
+    "strengths": ["Clear section headings", "Contact details present"],
+    "suggestions": ["Quantify outcomes in your most recent role"],
+    "stats": {
+      "word_count": 430,
+      "character_count": 2810,
+      "estimated_pages": 1.0,
+      "has_email": true,
+      "has_phone": false,
+      "has_links": true
+    },
+    "keywords": ["React", "TypeScript", "SQL"]
+  }
+}
+```
+
+When no database is configured the analysis is still returned with `id: null` and
+`persisted: false`.
+
+### `GET /resumes/history`
+
+Returns the current user's analyses, newest first.
+
+```json
+{
+  "items": [
+    {
+      "id": "22222222-2222-2222-2222-222222222222",
+      "filename": "resume.pdf",
+      "ats_score": 78,
+      "created_at": "2026-01-01T10:00:00Z",
+      "analysis": { "...": "same shape as above" }
+    }
+  ],
+  "total": 1
+}
+```
+
+### `GET /resumes/{resume_id}`
+
+Returns one analysis (same item shape). `404` if it does not exist or belongs to
+another user.
+
+### `DELETE /resumes/{resume_id}`
+
+`204 No Content` on success. `404` if not found/owned.
+
+---
+
+## Jobs
+
+### `GET /jobs/recommendations`
+
+| Query | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `search` | string | — | Case-insensitive match on title/company/description. |
+| `level` | `entry` \| `mid` \| `senior` | — | Exact level filter. |
+| `remote` | boolean | `false` | When `true`, remote roles only. |
+| `skills` | string | profile skills | Comma-separated skill override. |
+| `limit` | int (1–50) | `20` | Maximum results. |
+
+```json
+{
+  "jobs": [
+    {
+      "id": "fe-001",
+      "title": "Frontend Developer",
+      "company": "Northstar Labs",
+      "location": "Remote",
+      "remote": true,
+      "level": "mid",
+      "employment_type": "Full-time",
+      "salary_range": "₹12–18 LPA",
+      "category": "Engineering",
+      "description": "Build accessible product interfaces.",
+      "required_skills": ["React", "TypeScript", "HTML/CSS"],
+      "preferred_skills": ["Testing", "Figma"],
+      "posted_days_ago": 3,
+      "match_score": 82,
+      "match_label": "Strong match",
+      "matched_skills": ["React", "TypeScript"],
+      "missing_skills": ["HTML/CSS"]
+    }
+  ],
+  "total": 1,
+  "profile_skills": ["React", "TypeScript"],
+  "generated_at": "2026-01-01T10:00:00Z",
+  "disclaimer": "These are curated sample roles for planning, not live listings."
+}
+```
+
+> Jobs are curated samples, not a live feed. The response includes a disclaimer.
+
+---
+
+## Skills
+
+### `GET /skills/roles`
+
+```json
+{
+  "roles": [
+    {
+      "slug": "frontend-developer",
+      "name": "Frontend Developer",
+      "description": "Build accessible, performant interfaces.",
+      "core_skills": ["HTML/CSS", "JavaScript", "React"],
+      "advanced_skills": ["TypeScript", "Testing"],
+      "tools": ["Git", "Figma", "Vite"]
+    }
+  ],
+  "total": 1
+}
+```
+
+### `GET /skills/gap`
+
+| Query | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `role` | string | Yes | Role name or slug from `/skills/roles`. |
+| `skills` | string | No | Comma-separated override; defaults to profile skills. |
+
+`404` when the role is unknown.
+
+```json
+{
+  "role": { "...": "RoleSummary" },
+  "readiness_score": 62,
+  "matched_skills": ["HTML/CSS", "JavaScript", "React"],
+  "strengths": ["HTML/CSS", "JavaScript", "React"],
+  "gaps": [
+    {
+      "skill": "TypeScript",
+      "importance": "advanced",
+      "priority": "high",
+      "resources": [
+        {
+          "title": "TypeScript Handbook",
+          "url": "https://www.typescriptlang.org/docs/handbook/intro.html",
+          "type": "docs"
+        }
+      ]
+    }
+  ],
+  "recommended_focus": ["TypeScript fundamentals", "Testing"],
+  "next_steps": ["Build one typed project", "Add tests to an existing repo"]
+}
+```
+
+---
+
+## Assistant
+
+### `POST /assistant/chat`
+
+```json
+{
+  "message": "What should I learn next?",
+  "history": [
+    { "role": "user", "content": "I want to become a frontend developer." },
+    { "role": "assistant", "content": "Start with HTML, CSS and JavaScript." }
+  ],
+  "context": {
+    "target_role": "Frontend Developer",
+    "skills": ["HTML/CSS", "JavaScript"],
+    "recent_resume_score": 71
+  }
+}
+```
+
+Limits: `message` ≤ 2000 chars, each history item ≤ 4000 chars, history ≤ 20
+items (the service uses the last 10), skills ≤ 50.
+
+Response:
+
+```json
+{
+  "reply": "Next, go deep on TypeScript and testing…",
+  "mode": "guided",
+  "suggested_prompts": [
+    "Build me a 4-week plan",
+    "How do I improve my resume?"
+  ],
+  "disclaimer": "Guidance is educational and not a guarantee of hiring outcomes."
+}
+```
+
+`mode` is `ai` when `GROQ_API_KEY` is configured, otherwise `guided`. Send prior
+turns **before** the current message in `history`.
+
+---
+
+## Roadmaps
+
+### `POST /roadmaps/generate`
+
+```json
+{
+  "target_role": "Frontend Developer",
+  "current_skills": ["HTML/CSS", "JavaScript"],
+  "hours_per_week": 6
+}
+```
+
+- `target_role` 1–120 chars
+- `current_skills` up to 50 items; when empty the profile skills are used
+- `hours_per_week` 1–40 (default 6)
+
+Response (`RoadmapOut`):
+
+```json
+{
+  "id": "33333333-3333-3333-3333-333333333333",
+  "target_role": "Frontend Developer",
+  "summary": "A six-week plan focused on TypeScript, testing and portfolio proof.",
+  "stages": [
+    {
+      "id": "stage-1",
+      "title": "TypeScript foundations",
+      "duration": "Week 1–2",
+      "focus": ["TypeScript"],
+      "tasks": [
+        { "id": "task-1-1", "title": "Complete the TypeScript handbook", "completed": false }
+      ],
+      "resources": [
+        {
+          "title": "TypeScript Handbook",
+          "url": "https://www.typescriptlang.org/docs/handbook/intro.html",
+          "type": "docs"
+        }
+      ]
+    }
+  ],
+  "total_tasks": 1,
+  "completed_tasks": 0,
+  "progress_pct": 0,
+  "created_at": "2026-01-01T10:00:00Z",
+  "updated_at": "2026-01-01T10:00:00Z",
+  "persisted": true
+}
+```
+
+Without a database, `id`/timestamps are `null` and `persisted` is `false`; the
+generated plan is still usable as a preview.
+
+### `GET /roadmaps`
+
+| Query | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `limit` | int (1–50) | `10` | Ordered by `updated_at` desc. |
+
+```json
+{ "items": ["...RoadmapOut"], "total": 1 }
+```
+
+### `GET /roadmaps/latest`
+
+Returns the most recently updated roadmap. `404` when the user has none.
+
+### `PATCH /roadmaps/{roadmap_id}/tasks/{task_id}`
+
+```json
+{ "completed": true }
+```
+
+Returns the updated roadmap with recomputed progress. `404` for an unknown roadmap
+or task.
+
+### `DELETE /roadmaps/{roadmap_id}`
+
+`204 No Content`. `404` if not found/owned.
+
+---
+
+## Calendar
+
+### `GET /calendar/events`
+
+| Query | Type | Notes |
+| --- | --- | --- |
+| `start` | `YYYY-MM-DD` | Inclusive lower bound. |
+| `end` | `YYYY-MM-DD` | Inclusive upper bound; must be ≥ `start` (else `422`). |
+
+Ordered by date, then start time, then creation time.
+
+```json
+{
+  "items": [
+    {
+      "id": "44444444-4444-4444-4444-444444444444",
+      "title": "Practice STAR answers",
+      "description": "Three behavioural questions",
+      "event_date": "2026-01-05",
+      "start_time": "18:00:00",
+      "end_time": "19:00:00",
+      "event_type": "interview",
+      "completed": false,
+      "created_at": "2026-01-01T10:00:00Z",
+      "updated_at": "2026-01-01T10:00:00Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+### `POST /calendar/events`
+
+Returns `201` with the created event.
+
+```json
+{
+  "title": "Practice STAR answers",
+  "description": "Three behavioural questions",
+  "event_date": "2026-01-05",
+  "start_time": "18:00:00",
+  "end_time": "19:00:00",
+  "event_type": "interview",
+  "completed": false
+}
+```
+
+`event_type` is one of `learning`, `interview`, `application`, `networking`,
+`other`. Times are optional, but when both are present `end_time` must be ≥
+`start_time` (`422` otherwise).
+
+### `PATCH /calendar/events/{event_id}`
+
+Partial update. Common use: `{ "completed": true }`. Merged values are re-validated
+for time order.
+
+### `DELETE /calendar/events/{event_id}`
+
+```json
+{ "message": "Event deleted" }
+```
+
+`404` if not found/owned.
+
+---
+
+## Analytics
+
+### `GET /analytics/summary`
+
+Single dashboard payload. Requires a database.
+
+```json
+{
+  "profile_completion": 70,
+  "skills_tracked": 5,
+  "target_role": "Frontend Developer",
+  "resume": {
+    "count": 3,
+    "best_score": 81,
+    "latest_score": 78,
+    "latest_at": "2026-01-08T10:00:00Z"
+  },
+  "roadmap": {
+    "active": true,
+    "target_role": "Frontend Developer",
+    "total_tasks": 12,
+    "completed_tasks": 4,
+    "progress_pct": 33
+  },
+  "calendar": {
+    "upcoming_count": 2,
+    "next_event": { "...": "CalendarEventOut" }
+  },
+  "activity": [
+    {
+      "label": "W1",
+      "start_date": "2025-11-17",
+      "resumes": 1,
+      "events": 2,
+      "roadmaps": 0,
+      "total": 3
+    }
+  ],
+  "ats_trend": [
+    { "label": "Jan 2", "score": 71, "date": "2026-01-02T10:00:00Z" }
+  ],
+  "skill_breakdown": [{ "category": "Frontend", "count": 3 }],
+  "recommendations": ["Analyse an updated resume after your next project."],
+  "generated_at": "2026-01-09T10:00:00Z"
+}
+```
+
+`activity` covers the last eight weeks. `ats_trend` contains up to the ten most
+recent resume scores ordered oldest to newest.
+
+---
+
+## Typical client flow
+
+```text
+Supabase sign-in
+  → GET /profiles/me
+  → GET /analytics/summary            (dashboard)
+  → POST /resumes/analyze             (upload)
+  → GET /jobs/recommendations
+  → GET /skills/gap?role=...
+  → POST /roadmaps/generate
+  → PATCH /roadmaps/{id}/tasks/{task}
+  → GET/POST/PATCH/DELETE /calendar/events
+  → POST /assistant/chat
+```

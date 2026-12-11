@@ -1,0 +1,104 @@
+"""AI Career Compass FastAPI application factory."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.v1 import router as v1_router
+from app.api.v1.health import build_health_response
+from app.core.config import get_settings
+from app.core.logging import RequestContextMiddleware, configure_logging
+from app.db.session import DatabaseUnavailableError, dispose_db, init_db
+from app.schemas.common import HealthResponse
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    configure_logging(settings)
+    logger.info(
+        "Starting %s v%s (env=%s, db=%s, auth=%s)",
+        settings.app_name,
+        settings.app_version,
+        settings.environment,
+        "configured" if settings.database_configured else "not_configured",
+        "configured" if settings.auth_configured else "not_configured",
+    )
+    await init_db()
+    try:
+        yield
+    finally:
+        await dispose_db()
+        logger.info("Shutdown complete")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description=(
+            "Backend for AI Career Compass: resume analysis, job matching, skill gaps, "
+            "learning roadmaps, calendar planning and progress analytics."
+        ),
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-Request-ID", "X-Process-Time-Ms"],
+    )
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
+    app.add_middleware(RequestContextMiddleware)
+
+    @app.exception_handler(DatabaseUnavailableError)
+    async def database_unavailable_handler(
+        _: Request, exc: DatabaseUnavailableError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": (
+                    "The database is not configured. Set DATABASE_URL and apply the "
+                    "Supabase migration to enable this feature."
+                ),
+                "code": "database_unavailable",
+            },
+        )
+
+    @app.get("/", tags=["meta"], summary="API information")
+    async def root() -> dict:
+        return {
+            "name": settings.app_name,
+            "version": settings.app_version,
+            "environment": settings.environment,
+            "docs": "/docs",
+            "health": "/health",
+            "api": settings.api_v1_prefix,
+        }
+
+    @app.get("/health", response_model=HealthResponse, tags=["health"], summary="Health check")
+    async def health() -> HealthResponse:
+        return await build_health_response()
+
+    app.include_router(v1_router.api_router, prefix=settings.api_v1_prefix)
+    return app
+
+
+app = create_app()

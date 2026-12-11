@@ -1,0 +1,346 @@
+# Database
+
+AI Career Compass uses **Neon PostgreSQL** as the single application database.
+**Supabase Auth** remains the identity provider, but it lives in a separate
+database, so the two are linked by UUID rather than a foreign key.
+
+- `DATABASE_URL` — Neon **pooled** connection string used by the FastAPI API.
+- `DATABASE_URL_UNPOOLED` — Neon **direct** connection string, used only for
+  migrations, `psql` and other schema work.
+
+The backend connects with async SQLAlchemy + asyncpg. Tests use an in-memory
+SQLite database with the same ORM models.
+
+- Migration: [`backend/db/migrations/0001_initial_schema.sql`](../backend/db/migrations/0001_initial_schema.sql)
+- ORM models: [`backend/app/db/models.py`](../backend/app/db/models.py)
+- Session/engine: [`backend/app/db/session.py`](../backend/app/db/session.py)
+
+```mermaid
+erDiagram
+  auth_users ||..|| profiles : "same UUID (no FK)"
+  profiles ||--o{ resumes : "user_id"
+  profiles ||--o{ roadmaps : "user_id"
+  profiles ||--o{ calendar_events : "user_id"
+
+  auth_users {
+    uuid id PK
+    text email
+  }
+
+  profiles {
+    uuid id PK
+    text email
+    text full_name
+    text headline
+    text target_role
+    text location
+    text bio
+    text avatar_url
+    jsonb skills
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  resumes {
+    uuid id PK
+    uuid user_id FK
+    text filename
+    text content_type
+    int size_bytes
+    text extracted_text
+    int ats_score
+    jsonb analysis
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  roadmaps {
+    uuid id PK
+    uuid user_id FK
+    text target_role
+    text summary
+    jsonb items
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  calendar_events {
+    uuid id PK
+    uuid user_id FK
+    text title
+    text description
+    date event_date
+    time start_time
+    time end_time
+    text event_type
+    boolean completed
+    timestamptz created_at
+    timestamptz updated_at
+  }
+```
+
+---
+
+## Tables
+
+### `public.profiles`
+
+One row per Supabase Auth user. `id` matches the Supabase user UUID (there is no
+cross-database foreign key).
+
+| Column | Type | Constraints / defaults |
+| --- | --- | --- |
+| `id` | `uuid` | PK. Matches the Supabase user id; no cross-database FK. |
+| `email` | `text` | `not null default ''` |
+| `full_name` | `text` | `not null default ''` |
+| `headline` | `text` | `not null default ''` |
+| `target_role` | `text` | `not null default ''` |
+| `location` | `text` | `not null default ''` |
+| `bio` | `text` | `not null default ''` |
+| `avatar_url` | `text` | nullable |
+| `skills` | `jsonb` | `not null default '[]'` |
+| `created_at` | `timestamptz` | `not null default now()` |
+| `updated_at` | `timestamptz` | `not null default now()` |
+
+Skills are stored as a JSON array of strings. The API trims, de-duplicates
+(case-insensitive), caps the list at 50 and each item at 80 characters.
+
+Because Supabase Auth is in another database, **the profile row is created lazily
+by the API** on first access. `get_or_create_profile()` handles `GET /profiles/me`,
+`PATCH /profiles/me`, resume analysis, roadmap generation, calendar creation and
+analytics. If two requests race, the unique primary key is caught and the existing
+row is returned.
+
+### `public.resumes`
+
+Stores analysis metadata and extracted text. **The uploaded binary is never
+stored.**
+
+| Column | Type | Constraints / defaults |
+| --- | --- | --- |
+| `id` | `uuid` | PK, `default gen_random_uuid()` |
+| `user_id` | `uuid` | `not null`, FK → `profiles(id)` `on delete cascade` |
+| `filename` | `text` | `not null` |
+| `content_type` | `text` | `not null default ''` |
+| `size_bytes` | `int` | `not null default 0`, `check (size_bytes >= 0)` |
+| `extracted_text` | `text` | `not null default ''` |
+| `ats_score` | `int` | `not null default 0`, `check (between 0 and 100)` |
+| `analysis` | `jsonb` | `not null default '{}'` — sections, skills, suggestions, stats |
+| `created_at` | `timestamptz` | `not null default now()` |
+| `updated_at` | `timestamptz` | `not null default now()` |
+
+Index: `resumes_user_created_idx (user_id, created_at desc)` for history and
+trend queries.
+
+### `public.roadmaps`
+
+| Column | Type | Constraints / defaults |
+| --- | --- | --- |
+| `id` | `uuid` | PK, `default gen_random_uuid()` |
+| `user_id` | `uuid` | `not null`, FK → `profiles(id)` `on delete cascade` |
+| `target_role` | `text` | `not null` |
+| `summary` | `text` | `not null default ''` |
+| `items` | `jsonb` | `not null default '[]'` — ordered stages with tasks/resources |
+| `created_at` | `timestamptz` | `not null default now()` |
+| `updated_at` | `timestamptz` | `not null default now()` |
+
+Index: `roadmaps_user_updated_idx (user_id, updated_at desc)` for the "latest"
+and list views. Task completion is stored inside `items`; the API recomputes
+`completed_tasks`, `total_tasks` and `progress_pct` on read/update.
+
+### `public.calendar_events`
+
+| Column | Type | Constraints / defaults |
+| --- | --- | --- |
+| `id` | `uuid` | PK, `default gen_random_uuid()` |
+| `user_id` | `uuid` | `not null`, FK → `profiles(id)` `on delete cascade` |
+| `title` | `text` | `not null`, `char_length between 1 and 140` |
+| `description` | `text` | `not null default ''` |
+| `event_date` | `date` | `not null` |
+| `start_time` | `time` | nullable |
+| `end_time` | `time` | nullable |
+| `event_type` | `text` | `not null default 'learning'`, check in `learning, interview, application, networking, other` |
+| `completed` | `boolean` | `not null default false` |
+| `created_at` | `timestamptz` | `not null default now()` |
+| `updated_at` | `timestamptz` | `not null default now()` |
+
+Constraints and index:
+
+- `calendar_events_time_order`: `start_time is null or end_time is null or end_time >= start_time`
+- `calendar_events_user_date_idx (user_id, event_date)`
+
+---
+
+## Triggers
+
+### `set_updated_at()`
+
+A `before update` trigger is attached to each table and sets
+`new.updated_at = now()`. The ORM also has `onupdate=func.now()`, so timestamps
+stay correct whether changes come from the API or direct SQL.
+
+### No signup trigger
+
+Supabase's `auth.users` table is in a different database, so a trigger cannot
+insert into Neon. Profile creation happens in the API instead (see
+`get_or_create_profile`). This also keeps the schema portable to any PostgreSQL
+provider.
+
+---
+
+## Security model
+
+There is **no row-level security** on Neon, because Neon is never queried directly
+from the browser. The Supabase anon key is used only against Supabase Auth.
+
+Every data query in the API includes the verified JWT subject:
+
+```python
+select(Resume).where(Resume.id == resume_id, Resume.user_id == user.id)
+```
+
+This is the authorisation boundary. The `profiles` table is keyed by the same UUID
+that Supabase puts in the `sub` claim, so a caller can only create or read rows
+for their own identity. `PATCH`/`DELETE` handlers also scope by `user.id` and
+return `404` for rows owned by someone else.
+
+The Supabase `service_role` key is still backend-only and is never exposed through
+`VITE_*` variables, but it is not required to reach Neon.
+
+---
+
+## Applying the migration
+
+### Neon SQL Editor (recommended for Week 1)
+
+1. Open your project at <https://console.neon.tech>.
+2. Go to **SQL Editor**.
+3. Paste the full contents of `0001_initial_schema.sql` and run it.
+4. Confirm the four tables and the `set_updated_at` triggers in the **Tables**
+   view.
+
+The script is idempotent (`create ... if not exists`, `drop trigger if exists`),
+so re-running is safe.
+
+### `psql` with the direct URL
+
+```bash
+psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0001_initial_schema.sql
+```
+
+Use the **direct** URL for schema changes, as Neon recommends. The pooled URL is
+for the running application.
+
+### Local-only shortcut
+
+`AUTO_CREATE_TABLES=true` makes `init_db()` call SQLAlchemy `create_all` at
+startup. This is convenient for a throwaway database but **does not** create the
+`updated_at` triggers, indexes or check constraints. Use the SQL migration for
+anything beyond local experiments.
+
+---
+
+## Neon connection details
+
+Neon gives two connection strings:
+
+| URL | Host | Use |
+| --- | --- | --- |
+| `DATABASE_URL` | ends in `-pooler` | The FastAPI app (PgBouncer, transaction mode). |
+| `DATABASE_URL_UNPOOLED` | no `-pooler` | Migrations, `psql`, backups. |
+
+Example:
+
+```text
+postgresql://neondb_owner:password@ep-cool-darkness-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+```
+
+The backend normalises this before handing it to asyncpg:
+
+- `postgres://` and `postgresql://` become `postgresql+asyncpg://`
+- `sslmode=require` becomes asyncpg's `ssl=require`
+- `channel_binding=require` is removed (asyncpg negotiates SCRAM itself)
+- Supabase-only pooler hints (`pgbouncer`, `connection_limit`, `schema`) are removed
+
+`pool_pre_ping=True` and `pool_recycle=1800` are enabled, so connections closed by
+Neon's scale-to-zero are replaced instead of reused.
+
+---
+
+## Local and test databases
+
+- Tests set `DATABASE_URL=sqlite+aiosqlite:///:memory:` (see
+  `backend/tests/conftest.py`). JSON columns fall back to SQLite's `JSON`, and UUIDs
+  use SQLAlchemy's `Uuid` type.
+- The same ORM models are used in production with PostgreSQL `JSONB`.
+- Tests never touch Neon or Supabase.
+
+---
+
+## Data lifecycle and ownership
+
+- Deleting a profile cascades to its resumes, roadmaps and calendar events.
+- Deleting a Supabase user **does not** delete Neon rows, because the databases are
+  separate. Add a cleanup job or admin endpoint before relying on account deletion.
+- Deleting a profile is not exposed through the API yet; use SQL or admin tooling
+  if needed.
+- Resume binaries are not retained. Only extracted text and analysis JSON live in
+  `resumes`.
+- Deleting an analysis, roadmap or event via the API removes the row permanently.
+- There is no soft-delete, archival or retention scheduler in Week 1.
+
+Manual cleanup for a deleted Supabase user:
+
+```sql
+delete from public.profiles where id = '<supabase-user-uuid>';
+```
+
+---
+
+## Useful queries
+
+```sql
+-- Profile completeness snapshot
+select
+  id,
+  (full_name <> '')::int + (headline <> '')::int + (target_role <> '')::int
+  + (location <> '')::int + (bio <> '')::int
+  + (jsonb_array_length(skills) > 0)::int as filled_fields
+from public.profiles;
+
+-- Latest resume score per user
+select distinct on (user_id) user_id, ats_score, created_at
+from public.resumes
+order by user_id, created_at desc;
+
+-- Roadmap task completion
+select
+  id,
+  target_role,
+  jsonb_array_length(items) as stages,
+  (
+    select count(*)
+    from jsonb_array_elements(items) as stage,
+         jsonb_array_elements(stage -> 'tasks') as task
+    where (task ->> 'completed')::boolean
+  ) as completed_tasks
+from public.roadmaps;
+
+-- Upcoming commitments
+select title, event_date, start_time, event_type
+from public.calendar_events
+where completed = false and event_date >= current_date
+order by event_date, start_time;
+```
+
+---
+
+## Future schema work
+
+- Add Alembic (using `DATABASE_URL_UNPOOLED`) before changing columns.
+- Use Neon branches for preview environments and migration rehearsal.
+- Add a `resume_files` table or object storage bucket if originals must be kept.
+- Add `roadmap_task_events` for a full audit trail of progress changes.
+- Add notification preferences and delivery logs for calendar reminders.
+- Add an account-deletion endpoint that cleans up Neon rows after Supabase removal.
+- Consider `profiles.search_vector` and a GIN index if role/skill search grows.
