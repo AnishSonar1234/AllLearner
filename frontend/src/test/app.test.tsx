@@ -5,59 +5,64 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
 
 const authMock = vi.hoisted(() => {
-  const sessionFixture = {
-    access_token: "test-access-token",
-    refresh_token: "test-refresh-token",
-    token_type: "bearer",
-    expires_in: 3600,
-    expires_at: Math.floor(Date.now() / 1000) + 3600,
-    user: {
-      id: "11111111-1111-1111-1111-111111111111",
-      email: "ada@example.com",
-      user_metadata: { full_name: "Ada Lovelace" },
-      app_metadata: {},
-      aud: "authenticated",
-      created_at: new Date().toISOString(),
-      last_sign_in_at: new Date().toISOString(),
-    },
+  const userFixture = {
+    id: "11111111-1111-1111-1111-111111111111",
+    email: "ada@example.com",
+    full_name: "Ada Lovelace",
+    role: "authenticated",
+    created_at: new Date().toISOString(),
+    last_sign_in_at: new Date().toISOString(),
   };
 
-  const state: { session: typeof sessionFixture | null } = { session: null };
-  const listeners: Array<(event: string, session: unknown) => void> = [];
-
-  return { sessionFixture, state, listeners };
+  return { userFixture };
 });
 
-vi.mock("@/lib/supabase", () => {
-  const supabaseMock = {
-    auth: {
-      getSession: vi.fn(async () => ({
-        data: { session: authMock.state.session },
-        error: null,
-      })),
-      onAuthStateChange: vi.fn((callback: (event: string, session: unknown) => void) => {
-        authMock.listeners.push(callback);
-        return { data: { subscription: { unsubscribe: vi.fn() } } };
-      }),
-      signInWithPassword: vi.fn(async () => {
-        authMock.state.session = authMock.sessionFixture;
-        return { data: { session: authMock.sessionFixture }, error: null };
-      }),
-      signUp: vi.fn(async () => ({ data: { session: null }, error: null })),
-      signOut: vi.fn(async () => {
-        authMock.state.session = null;
-        for (const listener of authMock.listeners) listener("SIGNED_OUT", null);
-        return { error: null };
-      }),
-      resetPasswordForEmail: vi.fn(async () => ({ error: null })),
-      updateUser: vi.fn(async () => ({ error: null })),
-    },
+const TOKEN_KEY = "acc.access_token";
+const USER_KEY = "acc.auth_user";
+
+function persistSession() {
+  window.localStorage.setItem(TOKEN_KEY, "test-access-token");
+  window.localStorage.setItem(USER_KEY, JSON.stringify(authMock.userFixture));
+}
+
+vi.mock("@/lib/auth", () => {
+  const readUser = () => {
+    const raw = window.localStorage.getItem(USER_KEY);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as typeof authMock.userFixture;
+    } catch {
+      return null;
+    }
+  };
+  const persist = () => {
+    window.localStorage.setItem(TOKEN_KEY, "test-access-token");
+    window.localStorage.setItem(USER_KEY, JSON.stringify(authMock.userFixture));
+    return authMock.userFixture;
+  };
+  const clear = () => {
+    window.localStorage.removeItem(TOKEN_KEY);
+    window.localStorage.removeItem(USER_KEY);
   };
 
   return {
-    isSupabaseConfigured: true,
-    supabase: supabaseMock,
-    requireSupabase: () => supabaseMock,
+    AUTH_EXPIRED_EVENT: "acc:auth-expired",
+    hasStoredToken: () => Boolean(window.localStorage.getItem(TOKEN_KEY)),
+    getStoredUser: readUser,
+    clearStoredSession: clear,
+    fetchCurrentUser: vi.fn(async () => authMock.userFixture),
+    signIn: vi.fn(async () => persist()),
+    signUp: vi.fn(async () => persist()),
+    signOut: vi.fn(async () => {
+      clear();
+    }),
+    requestPasswordReset: vi.fn(async () => ({
+      message: "If an account exists for that email, a password reset link has been sent.",
+      reset_token: null,
+      reset_url: null,
+    })),
+    resetPassword: vi.fn(async () => persist()),
+    changePassword: vi.fn(async () => undefined),
   };
 });
 
@@ -149,7 +154,7 @@ vi.mock("@/lib/career-api", () => {
 async function renderAt(route: string) {
   window.history.pushState({}, "", route);
   const result = render(<App />);
-  // Let AuthProvider's initial getSession() settle inside act.
+  // Let AuthProvider's initial session check settle inside act.
   await act(async () => {
     await Promise.resolve();
     await Promise.resolve();
@@ -158,8 +163,6 @@ async function renderAt(route: string) {
 }
 
 beforeEach(() => {
-  authMock.state.session = null;
-  authMock.listeners.length = 0;
   window.localStorage.clear();
 });
 
@@ -210,7 +213,7 @@ describe("authentication", () => {
 
 describe("protected navigation", () => {
   it("navigates between protected pages from the sidebar", async () => {
-    authMock.state.session = authMock.sessionFixture;
+    persistSession();
     const user = userEvent.setup();
     await renderAt("/app/dashboard");
 
@@ -225,7 +228,7 @@ describe("protected navigation", () => {
   });
 
   it("shows the profile header and main navigation for signed-in users", async () => {
-    authMock.state.session = authMock.sessionFixture;
+    persistSession();
     await renderAt("/app/dashboard");
 
     expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();

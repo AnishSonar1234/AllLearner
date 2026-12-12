@@ -1,10 +1,9 @@
 -- ===========================================================================
 -- AI Career Compass - initial schema for Neon / PostgreSQL
 --
--- Neon is the application database. Supabase Auth remains the identity
--- provider, so `profiles.id` stores the Supabase auth user UUID. The two
--- services are separate databases, which is why there is no foreign key to
--- `auth.users` and no Supabase-specific RLS or signup trigger here.
+-- Neon is the application database and also stores accounts and password
+-- hashes. `profiles.id` references the application `users` table created by
+-- migration 0002.
 --
 -- Apply in the Neon SQL Editor, or with the *direct* (non-pooled) URL:
 --   psql "$DATABASE_URL_UNPOOLED" -f 0001_initial_schema.sql
@@ -28,7 +27,7 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- Profiles (one row per Supabase Auth user)
+-- Profiles (one row per application account)
 -- ---------------------------------------------------------------------------
 create table if not exists public.profiles (
   id uuid primary key,
@@ -45,7 +44,7 @@ create table if not exists public.profiles (
 );
 
 comment on table public.profiles is
-  'Career profile keyed by the Supabase Auth user id (separate database, so no FK).';
+  'Career profile keyed by the application user id (FK added in migration 0002).';
 
 drop trigger if exists profiles_set_updated_at on public.profiles;
 create trigger profiles_set_updated_at
@@ -128,7 +127,7 @@ for each row execute function public.set_updated_at();
 -- ---------------------------------------------------------------------------
 -- Profile provisioning
 --
--- Supabase Auth lives in another database, so there is no signup trigger to
--- install here. The API creates the profile lazily on first access
+-- Registration creates the profile in the same transaction. The API also
+-- creates it lazily on first access for legacy rows
 -- (GET /profiles/me and every persistence endpoint use get_or_create_profile).
 -- ---------------------------------------------------------------------------

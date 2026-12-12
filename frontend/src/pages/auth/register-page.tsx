@@ -8,7 +8,6 @@ import {
   Loader2,
   LockKeyhole,
   Mail,
-  MailCheck,
   User,
 } from "lucide-react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
@@ -17,7 +16,6 @@ import { toast } from "sonner";
 import { AuthLayout } from "@/components/auth-layout";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/providers/auth-provider";
@@ -34,7 +32,7 @@ function passwordStrength(password: string) {
 }
 
 export function RegisterPage() {
-  const { signUp, session, loading: authLoading, isConfigured } = useAuth();
+  const { signUp, user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
   const [fullName, setFullName] = React.useState("");
@@ -44,9 +42,8 @@ export function RegisterPage() {
   const [showPassword, setShowPassword] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [needsConfirmation, setNeedsConfirmation] = React.useState(false);
 
-  if (session && !authLoading) {
+  if (user && !authLoading) {
     return <Navigate to="/app/dashboard" replace />;
   }
 
@@ -75,59 +72,15 @@ export function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const result = await signUp(email, password, fullName);
-      if (result.needsConfirmation) {
-        setNeedsConfirmation(true);
-      } else {
-        toast.success("Account created. Let’s build your career plan.");
-        navigate("/app/dashboard", { replace: true });
-      }
+      await signUp(email, password, fullName);
+      toast.success("Account created. Let’s build your career plan.");
+      navigate("/app/dashboard", { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create your account.");
     } finally {
       setSubmitting(false);
     }
   };
-
-  if (needsConfirmation) {
-    return (
-      <AuthLayout
-        title="Check your inbox"
-        subtitle="One quick step to secure your account and start planning."
-        footer={
-          <p>
-            Already confirmed?{" "}
-            <Link to="/login" className="font-medium text-primary hover:underline">
-              Sign in
-            </Link>
-          </p>
-        }
-      >
-        <Card>
-          <CardContent className="space-y-4 p-6">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600">
-              <MailCheck className="h-6 w-6" />
-            </div>
-            <div className="space-y-2">
-              <h2 className="text-lg font-semibold">Confirm your email</h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                We sent a confirmation link to <strong className="text-foreground">{email}</strong>.
-                Open it to activate your account, then sign in.
-              </p>
-            </div>
-            <Button asChild className="w-full">
-              <Link to="/login">
-                Go to sign in <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              Did not receive it? Check spam, or try registering again with the same email.
-            </p>
-          </CardContent>
-        </Card>
-      </AuthLayout>
-    );
-  }
 
   return (
     <AuthLayout
@@ -143,18 +96,6 @@ export function RegisterPage() {
       }
     >
       <div className="space-y-5">
-        {!isConfigured && (
-          <Alert variant="warning">
-            <AlertCircle className="h-4 w-4" />
-            <AlertTitle>Authentication is not configured</AlertTitle>
-            <AlertDescription>
-              Set the Supabase URL and anon key in{" "}
-              <code className="rounded bg-background/60 px-1 text-xs">frontend/.env.local</code>{" "}
-              before creating accounts.
-            </AlertDescription>
-          </Alert>
-        )}
-
         {error && (
           <Alert variant="destructive">
             <AlertCircle className="h-4 w-4" />
@@ -175,7 +116,7 @@ export function RegisterPage() {
                 value={fullName}
                 onChange={(event) => setFullName(event.target.value)}
                 className="pl-9"
-                disabled={!isConfigured || submitting}
+                disabled={submitting}
                 required
               />
             </div>
@@ -193,7 +134,7 @@ export function RegisterPage() {
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 className="pl-9"
-                disabled={!isConfigured || submitting}
+                disabled={submitting}
                 required
               />
             </div>
@@ -211,7 +152,7 @@ export function RegisterPage() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 className="pl-9 pr-10"
-                disabled={!isConfigured || submitting}
+                disabled={submitting}
                 required
               />
               <button
@@ -260,7 +201,7 @@ export function RegisterPage() {
                 value={confirmPassword}
                 onChange={(event) => setConfirmPassword(event.target.value)}
                 className="pl-9"
-                disabled={!isConfigured || submitting}
+                disabled={submitting}
                 required
               />
             </div>
@@ -271,7 +212,7 @@ export function RegisterPage() {
             )}
           </div>
 
-          <Button type="submit" className="w-full" disabled={!isConfigured || submitting}>
+          <Button type="submit" className="w-full" disabled={submitting}>
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />

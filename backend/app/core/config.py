@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import secrets
 from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Development fallback so the API can start without configuration. Production
+# deployments must provide JWT_SECRET; tokens signed with this key do not
+# survive a process restart.
+_EPHEMERAL_JWT_SECRET = secrets.token_urlsafe(48)
 
 
 class Settings(BaseSettings):
@@ -31,14 +37,29 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    frontend_url: str = "http://localhost:5173"
 
-    # Supabase
-    supabase_url: str | None = None
-    supabase_anon_key: str | None = None
-    supabase_service_role_key: str | None = None
-    supabase_jwt_secret: str | None = None
-    supabase_jwt_audience: str = "authenticated"
-    supabase_jwt_issuer: str | None = None
+    # Authentication: email/password accounts stored in PostgreSQL, with
+    # short-lived bearer tokens signed by this API.
+    jwt_secret: str | None = None
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "ai-career-compass"
+    jwt_audience: str = "ai-career-compass"
+    access_token_expire_minutes: int = 60 * 24 * 7
+    password_reset_expire_minutes: int = 30
+    # Development convenience: return the reset token in the API response when
+    # no SMTP server is configured. Never enable this in production.
+    expose_password_reset_token: bool = False
+
+    # Optional SMTP delivery for password reset messages. When unset, reset
+    # links are logged (development) or silently discarded (production).
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
 
     # Database
     database_url: str | None = None
@@ -51,7 +72,16 @@ class Settings(BaseSettings):
 
     max_resume_size_mb: int = 5
 
-    @field_validator("supabase_url", "database_url", "groq_api_key", mode="before")
+    @field_validator(
+        "jwt_secret",
+        "smtp_host",
+        "smtp_username",
+        "smtp_password",
+        "smtp_from",
+        "database_url",
+        "groq_api_key",
+        mode="before",
+    )
     @classmethod
     def _blank_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
@@ -82,9 +112,8 @@ class Settings(BaseSettings):
                     query.append(("ssl", val))
                 continue
             if key in {"channel_binding", "pgbouncer", "connection_limit", "schema"}:
-                # Neon adds `channel_binding=require`; asyncpg negotiates SCRAM
-                # itself and rejects the unknown keyword. The rest are Supabase
-                # pooler hints that asyncpg does not accept.
+                # Neon/PgBouncer pooler hints that asyncpg does not accept.
+                # asyncpg negotiates SCRAM itself.
                 continue
             query.append((key, val))
 
@@ -97,18 +126,9 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     @property
-    def jwt_issuer(self) -> str | None:
-        if self.supabase_jwt_issuer:
-            return self.supabase_jwt_issuer
-        if self.supabase_url:
-            return f"{self.supabase_url.rstrip('/')}/auth/v1"
-        return None
-
-    @property
-    def jwks_url(self) -> str | None:
-        if not self.supabase_url:
-            return None
-        return f"{self.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+    def jwt_signing_key(self) -> str:
+        """Key used to sign and verify access tokens."""
+        return self.jwt_secret or _EPHEMERAL_JWT_SECRET
 
     @property
     def database_configured(self) -> bool:
@@ -116,7 +136,20 @@ class Settings(BaseSettings):
 
     @property
     def auth_configured(self) -> bool:
-        return bool(self.supabase_jwt_secret or self.jwks_url)
+        """Email/password authentication requires the application database."""
+        return self.database_configured and bool(self.jwt_signing_key)
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host)
+
+    @property
+    def password_reset_token_visible(self) -> bool:
+        return self.expose_password_reset_token or self.environment.lower() in {
+            "development",
+            "local",
+            "test",
+        }
 
     @property
     def groq_configured(self) -> bool:

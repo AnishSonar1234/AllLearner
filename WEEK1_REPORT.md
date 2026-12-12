@@ -1,5 +1,10 @@
 # Week 1 Report — AI Career Compass
 
+> **Historical note:** this report describes the Week 1 build, when Supabase Auth
+> was the identity provider. Authentication has since been replaced by Neon-backed
+> first-party accounts and API-issued tokens (see `WEEK2_REPORT.md`, section 10).
+> The rest of the document is preserved as a record of that milestone.
+
 **Scope:** Foundation milestone — monorepo setup, working full-stack application,
 authentication, database schema, and all planned screens with real behaviour.
 

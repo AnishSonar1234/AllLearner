@@ -1,6 +1,6 @@
 import * as React from "react";
 import { AlertCircle, Loader2, LockKeyhole } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AuthLayout } from "@/components/auth-layout";
@@ -12,8 +12,11 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/providers/auth-provider";
 
 export function ResetPasswordPage() {
-  const { updatePassword, session, loading } = useAuth();
+  const { resetPassword } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get("token") ?? "";
+
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
@@ -32,7 +35,7 @@ export function ResetPasswordPage() {
     }
     setSubmitting(true);
     try {
-      await updatePassword(password);
+      await resetPassword(token, password);
       toast.success("Password updated. You are signed in.");
       navigate("/app/dashboard", { replace: true });
     } catch (err) {
@@ -52,12 +55,7 @@ export function ResetPasswordPage() {
         </Link>
       }
     >
-      {loading ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Verifying your recovery link...
-        </div>
-      ) : !session ? (
+      {!token ? (
         <Card>
           <CardContent className="space-y-4 p-6">
             <Alert variant="warning">

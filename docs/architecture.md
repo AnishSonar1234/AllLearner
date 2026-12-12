@@ -2,18 +2,19 @@
 
 AI Career Compass is a three-tier application:
 
-1. **React SPA** — rendering, navigation, forms, charts and Supabase auth UI.
-2. **FastAPI service** — JWT verification, business logic, file parsing, scoring and
-   persistence.
-3. **Supabase Auth + Neon PostgreSQL** — identity provider plus a separate
-   relational store for all application data.
+1. **React SPA** — rendering, navigation, forms, charts and authentication UI.
+2. **FastAPI service** — authentication, token verification, business logic, file
+   parsing, scoring and persistence.
+3. **Neon PostgreSQL** — accounts, password-reset tokens and every relational
+   application record.
 
 ```mermaid
 flowchart LR
-  U[Browser] -->|sign in / session| SB[(Supabase Auth)]
-  U -->|axios + Bearer JWT| API[FastAPI /api/v1]
-  API -->|verify JWKS or HS256| SB
+  U[Browser] -->|register / login| API[FastAPI /api/v1]
+  API -->|issue HS256 bearer token| U
+  U -->|axios + Bearer token| API
   API -->|async SQLAlchemy| PG[(Neon PostgreSQL)]
+  API -. optional SMTP .-> MAIL[Password reset email]
   API -. optional .-> GROQ[Groq API]
 ```
 
@@ -28,11 +29,12 @@ flowchart LR
 | Providers | `frontend/src/providers` | Auth session, profile cache, theme. |
 | API client | `frontend/src/lib/career-api.ts` | Typed calls for every backend endpoint. |
 | HTTP client | `frontend/src/lib/api.ts` | Axios instance, auth header, error normalisation. |
+| Auth client | `frontend/src/lib/auth.ts` | Register/login/logout and reset calls plus session storage. |
 | Routers | `backend/app/api/v1` | HTTP contracts, status codes, dependency wiring. |
-| Services | `backend/app/services` | Business rules (scoring, matching, planning, analytics). |
+| Services | `backend/app/services` | Business rules (auth, scoring, matching, planning, analytics). |
 | Schemas | `backend/app/schemas` | Pydantic validation and response contracts. |
 | Persistence | `backend/app/db` | Async engine, session lifecycle, ORM models. |
-| Core | `backend/app/core` | Settings, JWT verification, logging middleware. |
+| Core | `backend/app/core` | Settings, JWT/password security, logging middleware. |
 | Catalogues | `backend/app/data` | Curated roles, skills, learning resources and sample jobs. |
 
 **Rule of thumb:** routers do not contain business rules; services do not know about
@@ -56,7 +58,7 @@ ThemeProvider
         └── * → NotFoundPage
 ```
 
-- `ProtectedRoute` waits for the auth session to resolve, then either renders the
+- `ProtectedRoute` waits for the stored session to resolve, then either renders the
   workspace or redirects to `/login` while preserving the attempted path.
 - `AppShell` provides the responsive sidebar, header and `ProfileProvider`.
 - Navigation labels/icons live in `src/config/navigation.ts`, so the sidebar,
@@ -64,9 +66,12 @@ ThemeProvider
 
 ### State model
 
-- **Auth state** comes from Supabase (`getSession` + `onAuthStateChange`). The
-  provider exposes `session`, `user`, `signIn`, `signUp`, `signOut`,
-  `resetPassword` and `updatePassword`.
+- **Auth state** is owned by `AuthProvider`. It reads `{access_token, user}` from
+  `localStorage`, revalidates with `GET /auth/me`, and exposes `user`, `loading`,
+  `signIn`, `signUp`, `signOut`, `requestPasswordReset`, `resetPassword` and
+  `changePassword`.
+- A `401` from any API call clears the stored session and emits an event that makes
+  the provider log the user out immediately.
 - **Profile state** is fetched once inside the workspace and shared through
   `ProfileProvider`; pages read it to pre-fill forms without extra requests.
 - **Page state** is local (`useState`/`useEffect`) with explicit `loading` and
@@ -76,8 +81,10 @@ ThemeProvider
 ### Data access and errors
 
 - `src/lib/api.ts` creates a single Axios instance from `VITE_API_BASE_URL`,
-  attaches the current Supabase access token, and maps failures to readable
-  messages via `getApiErrorMessage`.
+  attaches the stored bearer token, and maps failures to readable messages via
+  `getApiErrorMessage`.
+- `src/lib/auth-storage.ts` is the only module that reads or writes the token and
+  cached user.
 - `src/lib/career-api.ts` wraps every endpoint in a typed function, so pages never
   hand-build URLs.
 - `src/types/index.ts` mirrors backend Pydantic schemas.
@@ -86,10 +93,10 @@ ThemeProvider
 
 ### Degraded configuration
 
-If Supabase env vars are absent, `isSupabaseConfigured` is false. Auth screens show
-a configuration alert and disable submission instead of pretending to log in. The
-backend behaves the same way: optional integrations report themselves through
-`/health` and persistence-only routes return a structured `503`.
+The frontend always targets the API. If the API or database is unavailable,
+requests surface an actionable error while public pages still render. The backend
+reports capability flags through `/health`, and persistence-only routes return a
+structured `503`.
 
 ---
 
@@ -102,7 +109,7 @@ Request
   → RequestContextMiddleware (request id + timing + access log)
   → CORS / GZip
   → Router dependency:
-        CurrentUser   → verify Supabase JWT, build AuthUser
+        CurrentUser   → verify API-issued bearer token, build AuthenticatedUser
         DbSession     → open AsyncSession (or raise DatabaseUnavailableError)
         OptionalDbSession → session or None for catalogue-only features
   → Router → Service → ORM → PostgreSQL
@@ -116,27 +123,32 @@ Request
 
 - normalises `postgres://` and `postgresql://` to `postgresql+asyncpg://`
 - converts libpq `sslmode` to asyncpg `ssl` and drops Neon's `channel_binding`
-- derives the JWT issuer and JWKS URL from `SUPABASE_URL`
+- reads `JWT_SECRET`, issuer, audience and session lifetime
+- reads optional SMTP settings for password-reset delivery
 - exposes capability flags (`database_configured`, `auth_configured`,
-  `groq_configured`)
+  `smtp_configured`, `groq_configured`)
 
 Blank strings are treated as unset, so an example `.env` does not create false
-positives.
+positives. Production startup refuses to run without `JWT_SECRET`. Development
+falls back to an ephemeral in-memory key.
 
 ### Authentication and authorisation
 
-1. The client sends `Authorization: Bearer <supabase access token>`.
-2. `app/core/security.py` verifies:
-   - signature — JWKS (RS256/ES256) for modern projects, HS256 secret for legacy
-   - audience — `SUPABASE_JWT_AUDIENCE` (default `authenticated`)
-   - issuer — derived from `SUPABASE_URL` or overridden
-   - expiry
-3. The decoded subject (`sub`) becomes the user id.
-4. Every query is scoped by `user_id`; ownership is enforced in the service/router.
+1. `POST /auth/register` hashes the password with Argon2id, inserts the account and
+   profile in one transaction, and returns a signed token.
+2. `POST /auth/login` verifies the password and updates `last_sign_in_at`.
+3. The API signs an HS256 JWT with `sub`, `email`, `name`, `role`, `iss`, `aud`,
+   `iat`, `exp` and `jti`.
+4. The client sends `Authorization: Bearer <token>` on every request.
+5. `app/core/security.py` verifies signature, issuer, audience, issued-at and
+   expiry, then resolves the `sub` UUID.
+6. Every query is scoped by `user_id`; ownership is enforced in the service/router.
    Neon is never queried from the browser, so there is no RLS layer to rely on.
 
-There are no passwords or refresh tokens in the backend. Supabase owns the auth
-lifecycle; Neon owns the data and links to it by the same UUID.
+Password resets use a random 32-byte token. Only its SHA-256 digest is stored, along
+with an expiry. Requesting a new link replaces prior tokens; completing a reset
+marks the token used. When SMTP is configured the link is emailed. In development
+without SMTP, the link is logged and returned so the flow remains testable.
 
 ### Database access
 
@@ -148,8 +160,8 @@ lifecycle; Neon owns the data and links to it by the same UUID.
   production uses Alembic (`backend/migrations`) for triggers, indexes and checks.
 - If no database is configured, `DbSession` raises `DatabaseUnavailableError`,
   which the app factory converts to a consistent `503` payload.
-- Profiles have no foreign key to `auth.users` (different database); the API creates
-  them lazily and scopes every dependent row by `user_id`.
+- `profiles.id` is a foreign key to `users.id`; child tables cascade from the
+  profile. Accounts and application data live in one database.
 - Models use a `JSON().with_variant(JSONB, "postgresql")` type so the same ORM code
   works against PostgreSQL in production and SQLite in tests.
 
@@ -157,6 +169,8 @@ lifecycle; Neon owns the data and links to it by the same UUID.
 
 | Service | Responsibility |
 | --- | --- |
+| `auth_service` | Register, authenticate, change/reset passwords, reset tokens. |
+| `email_service` | Optional SMTP delivery for password-reset links. |
 | `profile_service` | Get-or-create profile on first authenticated write. |
 | `resume_service` | Extract text, score ATS, detect sections/skills, generate suggestions. |
 | `job_service` | Score and filter curated roles against a skill set. |
@@ -169,9 +183,10 @@ lifecycle; Neon owns the data and links to it by the same UUID.
 
 | Status | Meaning |
 | --- | --- |
-| `400` | Invalid input that is not a schema violation (e.g. empty upload). |
-| `401` | Missing/invalid/expired token. |
+| `400` | Invalid input or an incorrect current password. |
+| `401` | Missing/invalid/expired token or bad credentials. |
 | `404` | Resource not found or not owned by the caller. |
+| `409` | Email already registered. |
 | `413` | Resume exceeds the size limit. |
 | `415` | Unsupported resume extension. |
 | `422` | Pydantic validation error or unreadable document. |
@@ -189,15 +204,29 @@ string `detail`; database-unavailable errors also include `code`.
 ```mermaid
 sequenceDiagram
   participant B as Browser
-  participant S as Supabase Auth
   participant A as FastAPI
-  B->>S: signInWithPassword(email, password)
-  S-->>B: session + access token
+  participant P as Neon PostgreSQL
+  B->>A: POST /api/v1/auth/login {email, password}
+  A->>P: select user by normalised email
+  A->>A: verify Argon2 hash
+  A->>P: update last_sign_in_at
+  A-->>B: {access_token, expires_in, user}
+  B->>B: store token + user in localStorage
   B->>A: GET /api/v1/profiles/me (Bearer token)
-  A->>S: fetch JWKS (cached) and verify JWT
-  A->>A: load or create profile scoped to sub (Neon)
+  A->>A: verify HS256 signature/issuer/audience/expiry
+  A->>P: load profile scoped to sub
   A-->>B: profile JSON
 ```
+
+### Password reset
+
+1. `POST /auth/forgot-password` always returns the same message.
+2. For a known active account, the API creates a new token, stores its digest and
+   expires any previous tokens.
+3. With SMTP configured, the reset link is emailed. In development without SMTP,
+   the link is logged and returned in the response.
+4. `POST /auth/reset-password` validates the token hash, expiry and unused state,
+   replaces the password hash, marks the token used and signs the user in.
 
 ### Resume analysis
 
@@ -226,8 +255,8 @@ sequenceDiagram
   `X-Request-ID` and `X-Process-Time-Ms`.
 - **Validation**: Pydantic enforces lengths, enums and time ordering; the UI mirrors
   the important checks for fast feedback.
-- **Testing**: SQLite + signed JWTs let the backend suite run without external
-  services; the frontend mocks Supabase and the API client.
+- **Testing**: SQLite + real registration/login calls let the backend suite run
+  without external services; the frontend mocks the auth client and API client.
 - **Performance**: catalogue and scoring work is in-memory and synchronous; database
   work is async. Charts are code-split from the main bundle at build time.
 
@@ -240,6 +269,7 @@ sequenceDiagram
 - Introduce background jobs for email reminders and calendar notifications.
 - Add server-side rate limiting and audit logging at the API gateway.
 - Store resume originals in S3-compatible object storage if download/history is needed.
+- Add refresh tokens or a session-revocation table for long-lived sessions.
 - Add streaming responses to the assistant for a more interactive feel.
 
 ---
@@ -259,8 +289,9 @@ sequenceDiagram
 
 `docker-compose.yml` runs `backend` and `frontend`, waits on the API health check
 and exposes a `tools` profile service that runs `alembic upgrade head` once.
-Application secrets come from a root `.env` file at runtime; the frontend build
-only receives the public Supabase URL and anon key.
+Application secrets (`DATABASE_URL`, `JWT_SECRET`, SMTP credentials) come from a
+root `.env` file at runtime and are passed only to the backend. The frontend build
+receives only `VITE_API_BASE_URL`.
 
 ### CI
 

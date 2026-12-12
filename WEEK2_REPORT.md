@@ -16,7 +16,8 @@ services have production-style **Docker images**, and **GitHub Actions** runs th
 full quality gate on every push and pull request.
 
 No product behaviour changed. All Week 1 tests still pass, and coverage grew by
-four tests around the migration SQL splitter.
+seven tests around the migration SQL splitter and first-party auth. (Authentication
+was later moved fully into Neon; see the post-Week 2 note at the end.)
 
 ---
 
@@ -45,8 +46,8 @@ scheduled a dedicated upgrade. That upgrade is now done:
   minimum.
 - Vite 8 bundles with Rolldown. The old object form of `manualChunks` is not
   supported, so chunking moved to `codeSplitting.groups` with explicit vendor
-  groups (React, charts, Supabase, Radix). The production build keeps the same
-  four vendor chunks plus the app entry.
+  groups (React, charts, Radix). The production build keeps the same vendor chunks
+  plus the app entry.
 - Type-check, tests and build are unchanged from the caller's perspective.
 
 ---
@@ -91,7 +92,7 @@ four table definitions and the trigger function.
 ### Frontend (`frontend/Dockerfile`, `frontend/nginx.conf`)
 
 - Multi-stage: `npm ci` + Vite build, then nginx alpine.
-- `VITE_API_BASE_URL` defaults to `/api/v1`; Supabase values are build args.
+- `VITE_API_BASE_URL` defaults to `/api/v1`; it is the only frontend build arg.
 - nginx proxies `/api/` and `/health` to `backend:8000`, serves hashed assets with
   immutable caching, applies security headers and falls back to `index.html` for
   client-side routes.
@@ -100,8 +101,9 @@ four table definitions and the trigger function.
 
 - API + web services with restart policies and health-gated startup.
 - `--profile tools` migration service (`alembic upgrade head`).
-- Runtime secrets come from a git-ignored root `.env`; only the public Supabase
-  anon key reaches the frontend build.
+- Runtime secrets come from a git-ignored root `.env`; `DATABASE_URL`,
+  `JWT_SECRET` and SMTP credentials are passed only to the backend. The frontend
+  build receives only `VITE_API_BASE_URL`.
 
 ---
 
@@ -125,7 +127,7 @@ No repository secrets are required.
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Backend tests | `python -m pytest` | **31 passed** |
+| Backend tests | `python -m pytest` | **39 passed** |
 | Backend lint | `python -m ruff check .` | **All checks passed** |
 | Frontend type-check | `npm run typecheck` | **Passed** |
 | Frontend tests | `npm run test` | **7 passed** |
@@ -137,6 +139,7 @@ No repository secrets are required.
 | Migration upgrade | `alembic upgrade head` on PostgreSQL 17.12 | **Applied**; 4 tables + `alembic_version`, 4 triggers, checks and indexes present |
 | Migration rollback | `alembic downgrade base` | **Applied**; 0 application tables remain |
 | Migration re-apply | `alembic upgrade head` | **Applied** |
+| Live auth smoke test | register → me → profile → login → reset against PostgreSQL 17 | **Passed** (201/200, 401 for bad password, 409 for duplicate, single-use reset) |
 | Container smoke test | API + nginx containers against a live PostgreSQL | `/health` 200, `/` 200, `/dashboard` SPA fallback 200, proxied `/api` returns 401 without a token |
 
 The CI workflow itself was validated by parsing the YAML and by reproducing every
@@ -151,9 +154,9 @@ job locally; it has not yet executed on GitHub from this environment.
   rather than the ORM metadata. Running `alembic check` therefore reports expected
   differences in column types/defaults and index names. Future revisions should be
   generated against this baseline.
-- **The Supabase anon key is a build arg.** Docker BuildKit warns about secrets in
-  `ARG`/`ENV`; the anon key is public by design and the service-role key is never
-  passed to the frontend. The warning is expected.
+- **The signing key is a runtime secret.** Docker BuildKit never receives
+  `JWT_SECRET`; only the backend container does. Rotating it invalidates existing
+  sessions.
 - **nginx resolves the `backend` upstream at startup.** Compose starts the web
   container only after the API is healthy, so this is safe. Running the image alone
   requires a reachable `backend` host.
@@ -165,7 +168,7 @@ job locally; it has not yet executed on GitHub from this environment.
 ## 9. Next steps
 
 1. **Live services:** apply `alembic upgrade head` to Neon and exercise
-   sign-up → profile write → resume save against real Supabase Auth.
+   registration → profile write → resume save against the real database.
 2. **Deployment target:** publish the images and set runtime secrets, health-check
    paths and CORS origins per environment.
 3. **Observability:** add error tracking and metrics; structured request logs and
@@ -177,9 +180,29 @@ job locally; it has not yet executed on GitHub from this environment.
 
 ---
 
-## 10. Bottom line
+## 10. Post-Week 2 update — Neon-only authentication
+
+Supabase Auth has been removed. Accounts now live in Neon alongside the rest of the
+application data:
+
+- `users` stores emails, Argon2id password hashes and last sign-in timestamps.
+- `password_reset_tokens` stores SHA-256 digests of single-use reset tokens.
+- `profiles.id` is a foreign key to `users.id` with `on delete cascade`.
+- The API issues and verifies its own HS256 access tokens.
+- Alembic revision `0002_auth_users` introduces the new tables and constraint.
+- The frontend stores the bearer token in `localStorage`; `@supabase/supabase-js`
+  and all Supabase configuration have been removed.
+
+Password-reset emails use optional SMTP settings. Without SMTP, development builds
+expose the reset link in the API response and server log; production requires SMTP
+for the full email flow.
+
+---
+
+## 11. Bottom line
 
 The Week 1 foundation is now upgraded, reproducible and CI-checked. Schema changes
 go through Alembic, both services build as containers, and the full test/lint/build
-gate runs automatically. The remaining work is deployment and live-service
-verification, not missing engineering.
+gate runs automatically. Authentication is first-party and Neon is the only external
+database. The remaining work is deployment and live-service verification, not
+missing engineering.

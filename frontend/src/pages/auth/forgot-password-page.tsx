@@ -11,11 +11,12 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/providers/auth-provider";
 
 export function ForgotPasswordPage() {
-  const { resetPassword, isConfigured } = useAuth();
+  const { requestPasswordReset } = useAuth();
   const [email, setEmail] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [sent, setSent] = React.useState(false);
+  const [resetUrl, setResetUrl] = React.useState<string | null>(null);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -26,7 +27,8 @@ export function ForgotPasswordPage() {
     }
     setSubmitting(true);
     try {
-      await resetPassword(email);
+      const result = await requestPasswordReset(email);
+      setResetUrl(result.reset_url ?? null);
       setSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send the reset email.");
@@ -49,17 +51,6 @@ export function ForgotPasswordPage() {
       }
     >
       <div className="space-y-5">
-        {!isConfigured && (
-          <Alert variant="warning">
-            <AlertCircle className="h-4 w-4" />
-            <AlertTitle>Authentication is not configured</AlertTitle>
-            <AlertDescription>
-              Configure Supabase in <code className="text-xs">frontend/.env.local</code> to send
-              recovery emails.
-            </AlertDescription>
-          </Alert>
-        )}
-
         {error && (
           <Alert variant="destructive">
             <AlertCircle className="h-4 w-4" />
@@ -81,6 +72,23 @@ export function ForgotPasswordPage() {
                   reset link is on its way. It may take a minute to arrive.
                 </p>
               </div>
+
+              {resetUrl && (
+                <Alert variant="warning">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertTitle>Email delivery is not configured</AlertTitle>
+                  <AlertDescription className="space-y-3">
+                    <p>
+                      This development environment has no SMTP server, so the link is shown here
+                      instead of being emailed.
+                    </p>
+                    <Button asChild size="sm" variant="outline">
+                      <a href={resetUrl}>Open reset link</a>
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+
               <Button asChild variant="outline" className="w-full">
                 <Link to="/login">Return to sign in</Link>
               </Button>
@@ -100,12 +108,12 @@ export function ForgotPasswordPage() {
                   className="pl-9"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  disabled={!isConfigured || submitting}
+                  disabled={submitting}
                   required
                 />
               </div>
             </div>
-            <Button type="submit" className="w-full" disabled={!isConfigured || submitting}>
+            <Button type="submit" className="w-full" disabled={submitting}>
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />

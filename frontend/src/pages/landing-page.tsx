@@ -99,7 +99,7 @@ const FAQS = [
   {
     question: "Where is my data stored?",
     answer:
-      "Authentication is handled by Supabase. Profiles, resumes, roadmaps and calendar events are stored in your own Neon PostgreSQL database through the FastAPI backend.",
+      "Accounts, profiles, resumes, roadmaps and calendar events are stored in your own Neon PostgreSQL database. The FastAPI backend issues signed session tokens.",
   },
   {
     question: "Is my resume uploaded to a third party?",
@@ -261,7 +261,7 @@ function ProductPreview() {
 }
 
 export function LandingPage() {
-  const { session } = useAuth();
+  const { user } = useAuth();
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-background">
@@ -280,7 +280,7 @@ export function LandingPage() {
             </a>
           </nav>
           <div className="flex items-center gap-2">
-            {session ? (
+            {user ? (
               <Button asChild>
                 <Link to="/app/dashboard">
                   Open dashboard <ArrowRight className="h-4 w-4" />
@@ -321,8 +321,8 @@ export function LandingPage() {
               </p>
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Button size="lg" asChild className="w-full sm:w-auto">
-                  <Link to={session ? "/app/dashboard" : "/register"}>
-                    {session ? "Go to dashboard" : "Start building your plan"}
+                  <Link to={user ? "/app/dashboard" : "/register"}>
+                    {user ? "Go to dashboard" : "Start building your plan"}
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </Button>
@@ -449,8 +449,8 @@ export function LandingPage() {
                 ))}
               </div>
               <Button className="mt-7" asChild>
-                <Link to={session ? "/app/dashboard" : "/register"}>
-                  {session ? "Return to your workspace" : "Create your free account"}
+                <Link to={user ? "/app/dashboard" : "/register"}>
+                  {user ? "Return to your workspace" : "Create your free account"}
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
@@ -537,12 +537,12 @@ export function LandingPage() {
             </p>
             <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
               <Button size="lg" asChild className="bg-white text-slate-900 hover:bg-white/90">
-                <Link to={session ? "/app/dashboard" : "/register"}>
-                  {session ? "Open dashboard" : "Get started free"}
+                <Link to={user ? "/app/dashboard" : "/register"}>
+                  {user ? "Open dashboard" : "Get started free"}
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
-              {!session && (
+              {!user && (
                 <Button
                   size="lg"
                   variant="outline"
@@ -563,7 +563,7 @@ export function LandingPage() {
             <BrandMark />
             <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
               Career clarity for students, switchers and early-career professionals. Built with
-              React, FastAPI, PostgreSQL and Supabase.
+              React, FastAPI and Neon PostgreSQL.
             </p>
           </div>
           <div className="flex flex-wrap gap-x-8 gap-y-3 text-sm text-muted-foreground">

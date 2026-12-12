@@ -1,31 +1,47 @@
 # Database
 
-AI Career Compass uses **Neon PostgreSQL** as the single application database.
-**Supabase Auth** remains the identity provider, but it lives in a separate
-database, so the two are linked by UUID rather than a foreign key.
+AI Career Compass uses **Neon PostgreSQL** as its single application database.
+Accounts, password-reset tokens, profiles and every feature record live in the same
+database and are linked with foreign keys.
 
 - `DATABASE_URL` — Neon **pooled** connection string used by the FastAPI API.
 - `DATABASE_URL_UNPOOLED` — Neon **direct** connection string, used only for
   migrations, `psql` and other schema work.
 
-The backend connects with async SQLAlchemy + asyncpg. Tests use an in-memory
-SQLite database with the same ORM models.
+The backend connects with async SQLAlchemy + asyncpg. Tests use an isolated SQLite
+database with the same ORM models.
 
-- Alembic revision: [`backend/migrations/versions/0001_initial_schema.py`](../backend/migrations/versions/0001_initial_schema.py)
-- DDL executed by the revision: [`backend/db/migrations/0001_initial_schema.sql`](../backend/db/migrations/0001_initial_schema.sql)
+- Alembic revisions: [`backend/migrations/versions/`](../backend/migrations/versions/)
+- DDL executed by revisions: [`backend/db/migrations/`](../backend/db/migrations/)
 - ORM models: [`backend/app/db/models.py`](../backend/app/db/models.py)
 - Session/engine: [`backend/app/db/session.py`](../backend/app/db/session.py)
 
 ```mermaid
 erDiagram
-  auth_users ||..|| profiles : "same UUID (no FK)"
+  users ||--|| profiles : "id"
+  users ||--o{ password_reset_tokens : "user_id"
   profiles ||--o{ resumes : "user_id"
   profiles ||--o{ roadmaps : "user_id"
   profiles ||--o{ calendar_events : "user_id"
 
-  auth_users {
+  users {
     uuid id PK
-    text email
+    varchar email UK
+    varchar password_hash
+    varchar full_name
+    boolean is_active
+    timestamptz last_sign_in_at
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  password_reset_tokens {
+    uuid id PK
+    uuid user_id FK
+    varchar token_hash UK
+    timestamptz expires_at
+    timestamptz used_at
+    timestamptz created_at
   }
 
   profiles {
@@ -84,14 +100,52 @@ erDiagram
 
 ## Tables
 
-### `public.profiles`
+### `public.users`
 
-One row per Supabase Auth user. `id` matches the Supabase user UUID (there is no
-cross-database foreign key).
+One row per account. The API owns registration, login and session tokens.
 
 | Column | Type | Constraints / defaults |
 | --- | --- | --- |
-| `id` | `uuid` | PK. Matches the Supabase user id; no cross-database FK. |
+| `id` | `uuid` | PK, `default gen_random_uuid()` |
+| `email` | `varchar(320)` | `not null`, unique (stored lower-case) |
+| `password_hash` | `varchar(255)` | `not null` — Argon2id hash |
+| `full_name` | `varchar(120)` | `not null default ''` |
+| `is_active` | `boolean` | `not null default true` |
+| `last_sign_in_at` | `timestamptz` | nullable |
+| `created_at` | `timestamptz` | `not null default now()` |
+| `updated_at` | `timestamptz` | `not null default now()` |
+
+Index: `ix_users_email (email)`.
+
+Emails are normalised to lower-case before lookup and insert, so duplicate
+registration is rejected case-insensitively.
+
+### `public.password_reset_tokens`
+
+Single-use password-reset links. Only a SHA-256 digest of the token is stored.
+
+| Column | Type | Constraints / defaults |
+| --- | --- | --- |
+| `id` | `uuid` | PK, `default gen_random_uuid()` |
+| `user_id` | `uuid` | `not null`, FK → `users(id)` `on delete cascade` |
+| `token_hash` | `varchar(64)` | `not null`, unique |
+| `expires_at` | `timestamptz` | `not null` |
+| `used_at` | `timestamptz` | nullable |
+| `created_at` | `timestamptz` | `not null default now()` |
+
+Indexes: `ix_password_reset_tokens_token_hash (token_hash)` and
+`ix_password_reset_tokens_user_id (user_id)`.
+
+Requesting a new link deletes any outstanding tokens for that account. Completing a
+reset marks the token `used_at` so it cannot be replayed.
+
+### `public.profiles`
+
+One row per account. `id` is the account id and has a foreign key to `users.id`.
+
+| Column | Type | Constraints / defaults |
+| --- | --- | --- |
+| `id` | `uuid` | PK, FK → `users(id)` `on delete cascade` |
 | `email` | `text` | `not null default ''` |
 | `full_name` | `text` | `not null default ''` |
 | `headline` | `text` | `not null default ''` |
@@ -106,11 +160,12 @@ cross-database foreign key).
 Skills are stored as a JSON array of strings. The API trims, de-duplicates
 (case-insensitive), caps the list at 50 and each item at 80 characters.
 
-Because Supabase Auth is in another database, **the profile row is created lazily
-by the API** on first access. `get_or_create_profile()` handles `GET /profiles/me`,
+Registration creates the profile in the same transaction as the account. The API
+also creates it lazily via `get_or_create_profile()` for accounts created before
+this flow or seeded manually. That helper covers `GET /profiles/me`,
 `PATCH /profiles/me`, resume analysis, roadmap generation, calendar creation and
-analytics. If two requests race, the unique primary key is caught and the existing
-row is returned.
+analytics. If two requests race, the primary-key conflict is caught and the
+existing row is returned.
 
 ### `public.resumes`
 
@@ -180,40 +235,38 @@ A `before update` trigger is attached to each table and sets
 `new.updated_at = now()`. The ORM also has `onupdate=func.now()`, so timestamps
 stay correct whether changes come from the API or direct SQL.
 
-### No signup trigger
+### Profile provisioning
 
-Supabase's `auth.users` table is in a different database, so a trigger cannot
-insert into Neon. Profile creation happens in the API instead (see
-`get_or_create_profile`). This also keeps the schema portable to any PostgreSQL
-provider.
+Registration inserts the account and profile in one transaction. No database
+trigger is required, which keeps the schema portable to any PostgreSQL provider.
 
 ---
 
 ## Security model
 
 There is **no row-level security** on Neon, because Neon is never queried directly
-from the browser. The Supabase anon key is used only against Supabase Auth.
+from the browser. All traffic goes through the FastAPI API.
 
-Every data query in the API includes the verified JWT subject:
+Every data query in the API includes the verified token subject:
 
 ```python
 select(Resume).where(Resume.id == resume_id, Resume.user_id == user.id)
 ```
 
-This is the authorisation boundary. The `profiles` table is keyed by the same UUID
-that Supabase puts in the `sub` claim, so a caller can only create or read rows
-for their own identity. `PATCH`/`DELETE` handlers also scope by `user.id` and
-return `404` for rows owned by someone else.
+This is the authorisation boundary. The `users.id` value is placed in the token's
+`sub` claim by the API, so a caller can only create or read rows for their own
+identity. `PATCH`/`DELETE` handlers also scope by `user.id` and return `404` for
+rows owned by someone else.
 
-The Supabase `service_role` key is still backend-only and is never exposed through
-`VITE_*` variables, but it is not required to reach Neon.
+Database credentials and `JWT_SECRET` stay on the backend and are never exposed
+through `VITE_*` variables.
 
 ---
 
 ## Applying migrations
 
-Alembic is the supported migration runner. The initial revision executes the same
-reviewed DDL file, so the two paths cannot drift.
+Alembic is the supported migration runner. Each revision executes the reviewed SQL
+file in `backend/db/migrations/`, so the two paths cannot drift.
 
 ### Alembic (recommended)
 
@@ -227,8 +280,12 @@ alembic current
 `ALEMBIC_DATABASE_URL` is optional; the application `DATABASE_URL` is used when it
 is unset. Use the **direct** URL for schema changes, as Neon recommends.
 
-- `upgrade` splits `0001_initial_schema.sql` into single statements (asyncpg does
-  not accept multi-statement prepared queries) and applies them in order.
+- `0001_initial_schema` creates `profiles`, `resumes`, `roadmaps` and
+  `calendar_events`, their triggers and indexes.
+- `0002_auth_users` creates `users` and `password_reset_tokens`, then adds
+  `profiles.id → users.id`.
+- `upgrade` splits each SQL file into single statements (asyncpg does not accept
+  multi-statement prepared queries) and applies them in order.
 - `downgrade base` drops the tables, the `set_updated_at` function and the
   `pgcrypto` extension.
 - `alembic downgrade base && alembic upgrade head` is exactly what CI runs against
@@ -238,10 +295,11 @@ is unset. Use the **direct** URL for schema changes, as Neon recommends.
 
 ```bash
 psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0001_initial_schema.sql
+psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0002_auth_users.sql
 ```
 
-The script is idempotent (`create ... if not exists`, `drop trigger if exists`),
-so running it directly remains safe. Note that this path does not populate
+The scripts are idempotent (`create ... if not exists`, `drop trigger if exists`),
+so running them directly remains safe. Note that this path does not populate
 `alembic_version`; use Alembic on any database you intend to migrate later.
 
 ### Local-only shortcut
@@ -273,7 +331,7 @@ The backend normalises this before handing it to asyncpg:
 - `postgres://` and `postgresql://` become `postgresql+asyncpg://`
 - `sslmode=require` becomes asyncpg's `ssl=require`
 - `channel_binding=require` is removed (asyncpg negotiates SCRAM itself)
-- Supabase-only pooler hints (`pgbouncer`, `connection_limit`, `schema`) are removed
+- pooler hints (`pgbouncer`, `connection_limit`, `schema`) are removed
 
 `pool_pre_ping=True` and `pool_recycle=1800` are enabled, so connections closed by
 Neon's scale-to-zero are replaced instead of reused.
@@ -282,30 +340,29 @@ Neon's scale-to-zero are replaced instead of reused.
 
 ## Local and test databases
 
-- Tests set `DATABASE_URL=sqlite+aiosqlite:///:memory:` (see
+- Tests set `DATABASE_URL=sqlite+aiosqlite:///test_app.db` (see
   `backend/tests/conftest.py`). JSON columns fall back to SQLite's `JSON`, and UUIDs
   use SQLAlchemy's `Uuid` type.
 - The same ORM models are used in production with PostgreSQL `JSONB`.
-- Tests never touch Neon or Supabase.
+- Tests never touch Neon.
 
 ---
 
 ## Data lifecycle and ownership
 
-- Deleting a profile cascades to its resumes, roadmaps and calendar events.
-- Deleting a Supabase user **does not** delete Neon rows, because the databases are
-  separate. Add a cleanup job or admin endpoint before relying on account deletion.
+- Deleting a user cascades to the profile, which cascades to resumes, roadmaps and
+  calendar events. Password-reset tokens cascade directly from the user.
 - Deleting a profile is not exposed through the API yet; use SQL or admin tooling
   if needed.
 - Resume binaries are not retained. Only extracted text and analysis JSON live in
   `resumes`.
 - Deleting an analysis, roadmap or event via the API removes the row permanently.
-- There is no soft-delete, archival or retention scheduler in Week 1.
+- There is no soft-delete, archival or retention scheduler yet.
 
-Manual cleanup for a deleted Supabase user:
+Manual account cleanup:
 
 ```sql
-delete from public.profiles where id = '<supabase-user-uuid>';
+delete from public.users where id = '<user-uuid>';
 ```
 
 ---
@@ -320,6 +377,12 @@ select
   + (location <> '')::int + (bio <> '')::int
   + (jsonb_array_length(skills) > 0)::int as filled_fields
 from public.profiles;
+
+-- Accounts created per week
+select date_trunc('week', created_at) as week, count(*)
+from public.users
+group by 1
+order by 1 desc;
 
 -- Latest resume score per user
 select distinct on (user_id) user_id, ats_score, created_at
@@ -355,5 +418,7 @@ order by event_date, start_time;
 - Add a `resume_files` table or object storage bucket if originals must be kept.
 - Add `roadmap_task_events` for a full audit trail of progress changes.
 - Add notification preferences and delivery logs for calendar reminders.
-- Add an account-deletion endpoint that cleans up Neon rows after Supabase removal.
+- Add an account-deletion endpoint that removes the user row and cascades.
+- Store refresh-token or session revocation records if long-lived sessions are
+  needed.
 - Consider `profiles.search_vector` and a GIN index if role/skill search grows.

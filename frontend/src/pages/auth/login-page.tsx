@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/providers/auth-provider";
 
 export function LoginPage() {
-  const { signIn, session, loading: authLoading, isConfigured } = useAuth();
+  const { signIn, user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const state = location.state as { from?: string } | null;
@@ -24,7 +24,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  if (session && !authLoading) {
+  if (user && !authLoading) {
     return <Navigate to={redirectTo} replace />;
   }
 
@@ -67,22 +67,6 @@ export function LoginPage() {
       }
     >
       <div className="space-y-5">
-        {!isConfigured && (
-          <Alert variant="warning">
-            <AlertCircle className="h-4 w-4" />
-            <AlertTitle>Authentication is not configured</AlertTitle>
-            <AlertDescription>
-              Add <code className="rounded bg-background/60 px-1 text-xs">VITE_SUPABASE_URL</code>{" "}
-              and{" "}
-              <code className="rounded bg-background/60 px-1 text-xs">
-                VITE_SUPABASE_ANON_KEY
-              </code>{" "}
-              to <code className="rounded bg-background/60 px-1 text-xs">frontend/.env.local</code>{" "}
-              and restart the dev server.
-            </AlertDescription>
-          </Alert>
-        )}
-
         {error && (
           <Alert variant="destructive">
             <AlertCircle className="h-4 w-4" />
@@ -105,7 +89,7 @@ export function LoginPage() {
                 onChange={(event) => setEmail(event.target.value)}
                 className="pl-9"
                 required
-                disabled={!isConfigured || submitting}
+                disabled={submitting}
               />
             </div>
           </div>
@@ -131,7 +115,7 @@ export function LoginPage() {
                 onChange={(event) => setPassword(event.target.value)}
                 className="pl-9 pr-10"
                 required
-                disabled={!isConfigured || submitting}
+                disabled={submitting}
               />
               <button
                 type="button"
@@ -147,7 +131,7 @@ export function LoginPage() {
           <Button
             type="submit"
             className="w-full"
-            disabled={!isConfigured || submitting}
+            disabled={submitting}
           >
             {submitting ? (
               <>
@@ -164,7 +148,8 @@ export function LoginPage() {
         </form>
 
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Your session is managed securely by Supabase Auth. We never store your password.
+          Your password is stored as a salted Argon2 hash. Sessions use a signed token kept in
+          this browser.
         </p>
       </div>
     </AuthLayout>

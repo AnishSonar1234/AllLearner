@@ -1,10 +1,11 @@
-"""JWT verification for Supabase Auth access tokens."""
+"""Password hashing and JWT utilities for first-party authentication."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from dataclasses import dataclass, field
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
 from uuid import UUID
@@ -12,8 +13,8 @@ from uuid import UUID
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError
+from pwdlib import PasswordHash
 
 from app.core.config import Settings, get_settings
 
@@ -21,58 +22,89 @@ logger = logging.getLogger(__name__)
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
-# Supabase currently signs tokens with HS256 (legacy) or asymmetric keys.
-_ASYMMETRIC_ALGORITHMS = {"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA"}
-_SYMMETRIC_ALGORITHMS = {"HS256", "HS384", "HS512"}
+_password_hasher = PasswordHash.recommended()
+
+TOKEN_TYPE = "bearer"
 
 
 @dataclass(frozen=True)
 class AuthenticatedUser:
-    """The verified identity attached to a request by Supabase Auth."""
+    """The identity attached to an authenticated request."""
 
     id: UUID
     email: str
     role: str = "authenticated"
-    metadata: dict[str, Any] = field(default_factory=dict)
+    full_name: str | None = None
 
-    @property
-    def full_name(self) -> str | None:
-        value = self.metadata.get("full_name") or self.metadata.get("name")
-        return str(value) if value else None
+
+def hash_password(password: str) -> str:
+    """Return a salted Argon2 hash suitable for storage."""
+    return _password_hasher.hash(password)
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    """Check a plaintext password against a stored hash."""
+    try:
+        return _password_hasher.verify(password, password_hash)
+    except Exception:  # noqa: BLE001 - malformed hashes must fail closed
+        logger.warning("Rejected an unreadable password hash")
+        return False
 
 
 @lru_cache
-def _jwks_client(url: str) -> PyJWKClient:
-    return PyJWKClient(url, cache_keys=True, lifespan=300)
+def _dummy_password_hash() -> str:
+    """A hash used to keep failed logins roughly constant-time."""
+    return hash_password(secrets.token_urlsafe(24))
 
 
-def _decode_token(token: str, settings: Settings, algorithm: str) -> dict[str, Any]:
-    options = {
-        "require": ["exp", "sub", "aud"],
-        "verify_aud": True,
-        "verify_exp": True,
-        "verify_iat": False,
+def verify_password_or_dummy(password: str, password_hash: str | None) -> bool:
+    """Verify a password, hashing against a dummy value for unknown accounts."""
+    if password_hash:
+        return verify_password(password, password_hash)
+    verify_password(password, _dummy_password_hash())
+    return False
+
+
+def create_access_token(
+    *,
+    user_id: UUID,
+    email: str,
+    full_name: str | None,
+    settings: Settings | None = None,
+) -> str:
+    """Issue a signed bearer token for the given account."""
+    settings = settings or get_settings()
+    now = datetime.now(UTC)
+    payload: dict[str, Any] = {
+        "sub": str(user_id),
+        "email": email,
+        "name": full_name or "",
+        "role": "authenticated",
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
+        "iat": now,
+        "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
+        "jti": secrets.token_urlsafe(16),
     }
-    kwargs: dict[str, Any] = {
-        "algorithms": [algorithm],
-        "audience": settings.supabase_jwt_audience,
-        "options": options,
-    }
-    issuer = settings.jwt_issuer
-    if issuer:
-        kwargs["issuer"] = issuer
+    return jwt.encode(payload, settings.jwt_signing_key, algorithm=settings.jwt_algorithm)
 
-    if settings.supabase_jwt_secret:
-        if algorithm not in _SYMMETRIC_ALGORITHMS:
-            raise InvalidTokenError("Unexpected signing algorithm")
-        return jwt.decode(token, settings.supabase_jwt_secret, **kwargs)
 
-    jwks_url = settings.jwks_url
-    if not jwks_url:
-        raise InvalidTokenError("JWT verification is not configured")
-
-    signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token)
-    return jwt.decode(token, signing_key.key, **kwargs)
+def decode_access_token(token: str, settings: Settings) -> dict[str, Any]:
+    """Decode and validate a bearer token, raising ``InvalidTokenError``."""
+    return jwt.decode(
+        token,
+        settings.jwt_signing_key,
+        algorithms=[settings.jwt_algorithm],
+        audience=settings.jwt_audience,
+        issuer=settings.jwt_issuer,
+        options={
+            "require": ["exp", "iat", "sub", "aud", "iss"],
+            "verify_exp": True,
+            "verify_iat": True,
+            "verify_aud": True,
+            "verify_iss": True,
+        },
+    )
 
 
 async def get_current_user(
@@ -94,14 +126,8 @@ async def get_current_user(
             detail="Authentication is not configured on the server",
         )
 
-    token = credentials.credentials
     try:
-        header = jwt.get_unverified_header(token)
-        algorithm = str(header.get("alg", ""))
-        if algorithm not in _ASYMMETRIC_ALGORITHMS | _SYMMETRIC_ALGORITHMS:
-            raise InvalidTokenError("Unsupported signing algorithm")
-
-        payload = await asyncio.to_thread(_decode_token, token, settings, algorithm)
+        payload = decode_access_token(credentials.credentials, settings)
     except InvalidTokenError as exc:
         logger.info("Rejected invalid access token: %s", exc)
         raise HTTPException(
@@ -109,7 +135,7 @@ async def get_current_user(
             detail="Invalid or expired access token",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
-    except Exception as exc:  # noqa: BLE001 - network/JWKS errors must not leak
+    except Exception as exc:  # noqa: BLE001 - never leak verification details
         logger.exception("Unable to verify access token")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -117,25 +143,18 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    subject = payload.get("sub")
     try:
-        user_id = UUID(str(subject))
+        user_id = UUID(str(payload.get("sub")))
     except (TypeError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token subject is not a valid user id",
         ) from exc
 
-    metadata = payload.get("user_metadata")
-    if not isinstance(metadata, dict):
-        metadata = {}
-
+    full_name = payload.get("name")
     return AuthenticatedUser(
         id=user_id,
         email=str(payload.get("email") or ""),
         role=str(payload.get("role") or "authenticated"),
-        metadata=metadata,
+        full_name=str(full_name) if isinstance(full_name, str) and full_name else None,
     )
-
-
-CurrentUser = Depends(get_current_user)

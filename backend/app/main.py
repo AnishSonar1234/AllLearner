@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +17,7 @@ from app.api.v1.health import build_health_response
 from app.core.config import get_settings
 from app.core.logging import RequestContextMiddleware, configure_logging
 from app.db.session import DatabaseUnavailableError, dispose_db, init_db
-from app.schemas.common import HealthResponse
+from app.schemas.common import HealthResponse, LivenessResponse
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,8 @@ logger = logging.getLogger(__name__)
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings)
+    if settings.environment.lower() == "production" and not settings.jwt_secret:
+        raise RuntimeError("JWT_SECRET must be set when ENVIRONMENT=production")
     logger.info(
         "Starting %s v%s (env=%s, db=%s, auth=%s)",
         settings.app_name,
@@ -76,7 +79,7 @@ def create_app() -> FastAPI:
             content={
                 "detail": (
                     "The database is not configured. Set DATABASE_URL and apply the "
-                    "Supabase migration to enable this feature."
+                    "Alembic migrations to enable this feature."
                 ),
                 "code": "database_unavailable",
             },
@@ -96,6 +99,15 @@ def create_app() -> FastAPI:
     @app.get("/health", response_model=HealthResponse, tags=["health"], summary="Health check")
     async def health() -> HealthResponse:
         return await build_health_response()
+
+    @app.get(
+        "/health/live",
+        response_model=LivenessResponse,
+        tags=["health"],
+        summary="Liveness probe",
+    )
+    async def liveness() -> LivenessResponse:
+        return LivenessResponse(timestamp=datetime.now(UTC))
 
     app.include_router(v1_router.api_router, prefix=settings.api_v1_prefix)
     return app

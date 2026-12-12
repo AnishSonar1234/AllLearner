@@ -1,3 +1,25 @@
+export interface AuthUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  created_at: string;
+  last_sign_in_at: string | null;
+}
+
+export interface AuthTokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: AuthUser;
+}
+
+export interface ForgotPasswordResponse {
+  message: string;
+  reset_token?: string | null;
+  reset_url?: string | null;
+}
+
 export interface Profile {
   id: string;
   email: string;

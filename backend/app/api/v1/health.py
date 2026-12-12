@@ -36,9 +36,9 @@ async def build_health_response() -> HealthResponse:
             "authentication": HealthComponent(
                 status="configured" if auth_configured else "not_configured",
                 message=(
-                    "Supabase JWT verification is configured"
+                    "Email/password accounts with signed API tokens"
                     if auth_configured
-                    else "Set SUPABASE_URL or SUPABASE_JWT_SECRET"
+                    else "Set DATABASE_URL to enable accounts"
                 ),
                 configured=auth_configured,
             ),

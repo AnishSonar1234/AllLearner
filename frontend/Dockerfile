@@ -12,11 +12,7 @@ COPY . .
 # Vite inlines VITE_* variables at build time, so they must be provided as
 # build args. VITE_API_BASE_URL defaults to the nginx `/api` proxy path.
 ARG VITE_API_BASE_URL=/api/v1
-ARG VITE_SUPABASE_URL=
-ARG VITE_SUPABASE_ANON_KEY=
-ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
-    VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
-    VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 
 RUN npm run build
 

@@ -12,8 +12,9 @@ from app.db.models import Profile
 async def get_or_create_profile(session: AsyncSession, user: AuthenticatedUser) -> Profile:
     """Fetch the caller's profile, creating a safe default row when missing.
 
-    Supabase Auth lives in a separate database, so there is no signup trigger to
-    create this row. Every persistence endpoint calls this helper before writing.
+    Registration creates the row up front, but older accounts or manual database
+    work may not have one. Every persistence endpoint calls this helper before
+    writing so reads and writes stay consistent.
     """
     profile = await session.get(Profile, user.id)
     if profile is not None:

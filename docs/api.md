@@ -4,24 +4,25 @@ Base URL (local): `http://localhost:8000/api/v1`
 
 Interactive docs: `http://localhost:8000/docs` (Swagger UI) and `/redoc`.
 
-All endpoints except the health probes require a valid Supabase access token:
+All endpoints except health probes and the register/login/reset routes require a
+valid bearer token issued by this API:
 
 ```http
-Authorization: Bearer <supabase-access-token>
+Authorization: Bearer <access-token>
 ```
 
 Responses are JSON. Errors follow FastAPI's `{"detail": ...}` shape; some
 operational errors add a `code`, e.g. `{"detail": "...", "code": "database_unavailable"}`.
 
-Application data (profiles, resumes, roadmaps, calendar events) is persisted in
-**Neon PostgreSQL**. Supabase is used only for authentication; the bearer token is
-verified on every protected request.
+Accounts, profiles, resumes, roadmaps and calendar events are all persisted in
+**Neon PostgreSQL**. The API verifies the bearer token on every protected request.
 
 | Status | Meaning |
 | --- | --- |
-| `400` | Bad request (e.g. empty upload). |
-| `401` | Missing, invalid or expired token. |
+| `400` | Bad request (e.g. empty upload or wrong current password). |
+| `401` | Missing, invalid or expired token, or bad credentials. |
 | `404` | Resource missing or not owned by the caller. |
+| `409` | Email address already registered. |
 | `413` | Resume too large. |
 | `415` | Unsupported resume type. |
 | `422` | Validation failure or unreadable document. |
@@ -58,7 +59,7 @@ These live outside the versioned prefix.
     },
     "authentication": {
       "status": "configured",
-      "message": "Supabase JWT verification is configured",
+      "message": "Email/password accounts with signed API tokens",
       "configured": true
     },
     "ai_assistant": {
@@ -77,18 +78,99 @@ otherwise it is `degraded`.
 
 ## Auth
 
+All auth routes live under `/api/v1/auth`. Tokens are HS256 JWTs signed by this API;
+passwords are hashed with Argon2id before storage.
+
+### `POST /auth/register`
+
+Creates an account and its profile, then returns a session. No auth header needed.
+
+```json
+{
+  "email": "ada@example.com",
+  "password": "CorrectHorse123!",
+  "full_name": "Ada Lovelace"
+}
+```
+
+`201 Created`:
+
+```json
+{
+  "access_token": "<jwt>",
+  "token_type": "bearer",
+  "expires_in": 604800,
+  "user": {
+    "id": "11111111-1111-1111-1111-111111111111",
+    "email": "ada@example.com",
+    "full_name": "Ada Lovelace",
+    "role": "authenticated",
+    "created_at": "2026-01-01T10:00:00Z",
+    "last_sign_in_at": null
+  }
+}
+```
+
+Duplicate emails return `409`. Email matching is case-insensitive.
+
+### `POST /auth/login`
+
+```json
+{ "email": "ada@example.com", "password": "CorrectHorse123!" }
+```
+
+Returns the same token payload as registration. Wrong credentials return `401` with
+`{"detail": "Incorrect email or password."}`.
+
 ### `GET /auth/me`
 
-Returns the verified Supabase identity.
+Returns the current account. Requires `Authorization: Bearer <token>`.
 
 ```json
 {
   "id": "11111111-1111-1111-1111-111111111111",
   "email": "ada@example.com",
+  "full_name": "Ada Lovelace",
   "role": "authenticated",
-  "full_name": "Ada Lovelace"
+  "created_at": "2026-01-01T10:00:00Z",
+  "last_sign_in_at": "2026-01-02T10:00:00Z"
 }
 ```
+
+### `POST /auth/logout`
+
+Returns `204`. Tokens are stateless, so this is a stable client-side sign-out target;
+the client discards the token.
+
+### `POST /auth/change-password`
+
+Requires a bearer token.
+
+```json
+{ "current_password": "CorrectHorse123!", "new_password": "BrandNewPassword123!" }
+```
+
+Returns `{"message": "Password updated."}`. A wrong current password returns `400`.
+
+### `POST /auth/forgot-password`
+
+```json
+{ "email": "ada@example.com" }
+```
+
+Always returns `202` and a generic message so account existence is not revealed.
+When SMTP is configured the reset link is emailed. In development without SMTP, the
+response also includes `reset_token` and `reset_url` so the flow can be completed.
+
+### `POST /auth/reset-password`
+
+```json
+{ "token": "<reset token>", "new_password": "ResetPassword123!" }
+```
+
+Validates the single-use token, updates the password, marks the token used and
+returns a new session (same payload as login). Invalid or expired tokens return
+`400`.
 
 ---
 
@@ -564,7 +646,8 @@ recent resume scores ordered oldest to newest.
 ## Typical client flow
 
 ```text
-Supabase sign-in
+POST /auth/login (or /auth/register)
+  → GET /auth/me                     (revalidate stored session)
   → GET /profiles/me
   → GET /analytics/summary            (dashboard)
   → POST /resumes/analyze             (upload)

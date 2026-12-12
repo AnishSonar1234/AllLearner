@@ -1,6 +1,10 @@
 import axios from "axios";
 
-import { supabase } from "@/lib/supabase";
+import {
+  AUTH_EXPIRED_EVENT,
+  clearStoredSession,
+  getStoredToken,
+} from "@/lib/auth-storage";
 
 const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
 
@@ -16,16 +20,30 @@ export const api = axios.create({
   },
 });
 
-api.interceptors.request.use(async (config) => {
-  if (supabase) {
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
+api.interceptors.request.use((config) => {
+  const token = getStoredToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
+
+api.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => {
+    if (
+      axios.isAxiosError(error) &&
+      error.response?.status === 401 &&
+      getStoredToken()
+    ) {
+      clearStoredSession();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      }
+    }
+    return Promise.reject(error);
+  },
+);
 
 export function getApiErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {

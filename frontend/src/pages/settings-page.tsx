@@ -1,7 +1,6 @@
 import * as React from "react";
 import {
   AlertCircle,
-  CheckCircle2,
   Loader2,
   LogOut,
   Monitor,
@@ -68,7 +67,7 @@ const THEMES = [
 export function SettingsPage() {
   useDocumentTitle("Settings");
   const navigate = useNavigate();
-  const { user, signOut, updatePassword } = useAuth();
+  const { user, signOut, changePassword } = useAuth();
   const { profile, loading, error, saveProfile } = useProfile();
   const { theme, setTheme } = useTheme();
 
@@ -76,11 +75,12 @@ export function SettingsPage() {
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
 
+  const [currentPassword, setCurrentPassword] = React.useState("");
   const [newPassword, setNewPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [passwordSaving, setPasswordSaving] = React.useState(false);
   const [passwordError, setPasswordError] = React.useState<string | null>(null);
-  const [signingOut, setSigningOut] = React.useState<"local" | "global" | null>(null);
+  const [signingOut, setSigningOut] = React.useState(false);
 
   React.useEffect(() => {
     if (!profile) return;
@@ -128,6 +128,10 @@ export function SettingsPage() {
   const handlePasswordUpdate = async (event: React.FormEvent) => {
     event.preventDefault();
     setPasswordError(null);
+    if (!currentPassword) {
+      setPasswordError("Enter your current password.");
+      return;
+    }
     if (newPassword.length < 8) {
       setPasswordError("Use at least 8 characters.");
       return;
@@ -138,8 +142,9 @@ export function SettingsPage() {
     }
     setPasswordSaving(true);
     try {
-      await updatePassword(newPassword);
+      await changePassword(currentPassword, newPassword);
       toast.success("Password updated");
+      setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
     } catch (err) {
@@ -149,16 +154,16 @@ export function SettingsPage() {
     }
   };
 
-  const handleSignOut = async (scope: "local" | "global") => {
-    setSigningOut(scope);
+  const handleSignOut = async () => {
+    setSigningOut(true);
     try {
-      await signOut(scope);
-      toast.success(scope === "global" ? "Signed out everywhere" : "Signed out");
+      await signOut();
+      toast.success("Signed out");
       navigate("/login", { replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not sign out");
     } finally {
-      setSigningOut(null);
+      setSigningOut(false);
     }
   };
 
@@ -378,7 +383,10 @@ export function SettingsPage() {
               <CardTitle className="flex items-center gap-2 text-base">
                 <ShieldCheck className="h-4 w-4" /> Account
               </CardTitle>
-              <CardDescription>Authentication is managed by Supabase.</CardDescription>
+              <CardDescription>
+                Accounts and password hashes are stored in Neon PostgreSQL. No third-party
+                identity provider is used.
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-1 text-sm">
@@ -395,6 +403,17 @@ export function SettingsPage() {
 
               <form onSubmit={handlePasswordUpdate} className="space-y-3">
                 <p className="text-sm font-medium">Change password</p>
+                <div className="space-y-1.5">
+                  <Label htmlFor="settings-current-password">Current password</Label>
+                  <Input
+                    id="settings-current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                    placeholder="Your current password"
+                  />
+                </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="settings-new-password">New password</Label>
                   <Input
@@ -445,28 +464,15 @@ export function SettingsPage() {
                 <Button
                   variant="outline"
                   className="w-full justify-start"
-                  onClick={() => void handleSignOut("local")}
-                  disabled={signingOut !== null}
+                  onClick={() => void handleSignOut()}
+                  disabled={signingOut}
                 >
-                  {signingOut === "local" ? (
+                  {signingOut ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <LogOut className="h-4 w-4" />
                   )}
                   Sign out
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="w-full justify-start text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => void handleSignOut("global")}
-                  disabled={signingOut !== null}
-                >
-                  {signingOut === "global" ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="h-4 w-4" />
-                  )}
-                  Sign out of all devices
                 </Button>
               </div>
             </CardContent>

@@ -5,9 +5,9 @@ weekly time budget into a concrete plan: honest resume feedback, skill-gap
 analysis, matched roles, a staged learning roadmap, a planning calendar and
 progress analytics.
 
-This repository contains the **Week 1 foundation**: a working end-to-end
-monorepo with real authentication, a real Neon PostgreSQL schema, deterministic
-resume analysis and a fully navigable frontend.
+This repository contains a working end-to-end monorepo with first-party
+authentication, a real Neon PostgreSQL schema, deterministic resume analysis and a
+fully navigable frontend.
 
 ---
 
@@ -18,11 +18,10 @@ resume analysis and a fully navigable frontend.
 - [Repository layout](#repository-layout)
 - [Quick start](#quick-start)
   - [1. Prerequisites](#1-prerequisites)
-  - [2. Supabase Auth project](#2-supabase-auth-project)
-  - [3. Neon database](#3-neon-database)
-  - [4. Backend](#4-backend)
-  - [5. Frontend](#5-frontend)
-  - [6. Docker Compose](#6-docker-compose)
+  - [2. Neon database](#2-neon-database)
+  - [3. Backend](#3-backend)
+  - [4. Frontend](#4-frontend)
+  - [5. Docker Compose](#5-docker-compose)
 - [Environment variables](#environment-variables)
 - [Available scripts](#available-scripts)
 - [Testing](#testing)
@@ -39,7 +38,7 @@ resume analysis and a fully navigable frontend.
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Supabase Auth (register, login, logout, password reset) | Working | Real Supabase session; no mock auth. |
+| Email/password accounts (register, login, logout, change/reset password) | Working | Stored in Neon; Argon2 hashes and API-issued bearer tokens. |
 | Protected routes | Working | Unauthenticated users are redirected to `/login`. |
 | Profile management | Working | Persisted to Neon PostgreSQL via `PATCH /profiles/me`. |
 | Resume Analyzer | Working | PDF/DOCX/TXT/MD extraction, ATS scoring, sections, skills, suggestions. |
@@ -65,8 +64,7 @@ action. There are no placeholder buttons or dead links.
 - React 18 + TypeScript + Vite 8
 - React Router 7
 - Tailwind CSS 3 with hand-authored shadcn/ui-style Radix primitives
-- Axios (typed API client with auth interceptor)
-- Supabase JS (session and auth state)
+- Axios (typed API client with a bearer-token interceptor)
 - Recharts, date-fns, lucide-react, sonner
 - Vitest + React Testing Library
 
@@ -75,15 +73,15 @@ action. There are no placeholder buttons or dead links.
 - FastAPI + Pydantic v2
 - SQLAlchemy 2 (async) + asyncpg, with aiosqlite for tests
 - Alembic migrations on the async engine
-- PyJWT (HS256 secret or Supabase JWKS)
+- PyJWT (HS256 access tokens) and pwdlib/Argon2 password hashing
 - pypdf / python-docx for resume extraction
 - pytest + FastAPI TestClient
 
 **Infrastructure**
 
-- Supabase Auth (identity) and Neon PostgreSQL (application data)
-- Alembic migrations in `backend/migrations` (the original SQL file remains
-  `backend/db/migrations/0001_initial_schema.sql`)
+- Neon PostgreSQL for accounts, sessions metadata, profiles and all application data
+- Alembic migrations in `backend/migrations` (the original SQL files remain
+  `backend/db/migrations/`)
 - Docker images for the API and an nginx-served SPA, plus `docker-compose.yml`
 - GitHub Actions CI for lint, tests, the production build, migrations and images
 
@@ -98,13 +96,14 @@ ai-career-compass/
 │   │   ├── api/
 │   │   │   ├── deps.py            # Auth + DB dependencies
 │   │   │   └── v1/                # Versioned routers
-│   │   ├── core/                  # Config, JWT security, logging
+│   │   ├── core/                  # Config, JWT/password security, logging
 │   │   ├── data/                  # Curated roles, skills and jobs
 │   │   ├── db/                    # Async engine, models, base
 │   │   ├── schemas/               # Pydantic request/response models
-│   │   ├── services/              # Resume, jobs, skills, roadmap, analytics…
+│   │   ├── services/              # Auth, resume, jobs, skills, roadmap…
 │   │   └── main.py                # App factory, CORS, lifespan, errors
-│   ├── db/migrations/             # Neon SQL migration
+│   ├── db/migrations/             # Authoritative Neon SQL migrations
+│   ├── migrations/                # Alembic revisions
 │   ├── tests/                     # pytest suite (SQLite)
 │   ├── requirements.txt
 │   ├── requirements-dev.txt
@@ -115,7 +114,7 @@ ai-career-compass/
 │   │   ├── components/            # Layout, UI primitives, shared widgets
 │   │   ├── config/navigation.ts   # Single source of truth for nav
 │   │   ├── hooks/
-│   │   ├── lib/                   # api, supabase, career-api, utils
+│   │   ├── lib/                   # api, auth, auth-storage, career-api, utils
 │   │   ├── pages/                 # All application screens
 │   │   ├── providers/             # Auth, profile, theme
 │   │   ├── test/                  # Vitest setup + RTL tests
@@ -128,6 +127,7 @@ ai-career-compass/
 │   └── .env.example
 ├── docs/                          # Architecture, API and database notes
 ├── WEEK1_REPORT.md
+├── WEEK2_REPORT.md
 ├── README.md
 └── .gitignore
 ```
@@ -140,22 +140,9 @@ ai-career-compass/
 
 - **Node.js 22.12+** (developed on Node 24) and npm
 - **Python 3.11+** (developed on Python 3.13)
-- A **Supabase** project (free tier is fine) for authentication
-- A **Neon** project (free tier is fine) for the PostgreSQL database
+- A **Neon** project (free tier is fine) for PostgreSQL and authentication data
 
-### 2. Supabase Auth project
-
-1. Create a project at <https://supabase.com>.
-2. Open **Project Settings → API** and copy:
-   - Project URL
-   - `anon` public key
-   - `service_role` key (backend only — never expose it to the browser)
-3. Use the project's email settings to configure confirmation and password reset.
-
-> Supabase is used **only for identity**. Profiles, resumes, roadmaps and calendar
-> events live in Neon. The links between them are UUIDs, not foreign keys.
-
-### 3. Neon database
+### 2. Neon database
 
 1. Create a project at <https://neon.tech>.
 2. Open **Connect** in the Neon Console and copy the **pooled** connection string
@@ -163,7 +150,7 @@ ai-career-compass/
 3. Also copy the **direct** (non-pooled) string for schema changes; the API does
    not need it, but `psql` and migration tools should use it.
 4. Do **not** run schema SQL by hand. After the backend dependencies are
-   installed (step 4), apply the Alembic migration with the **direct** URL:
+   installed (step 3), apply the Alembic migrations with the **direct** URL:
    ```bash
    cd backend
    # PowerShell: $env:ALEMBIC_DATABASE_URL="postgresql://...direct..."
@@ -171,24 +158,27 @@ ai-career-compass/
    alembic upgrade head
    ```
    It creates:
+   - `users` and `password_reset_tokens` (first-party accounts)
    - `profiles`, `resumes`, `roadmaps`, `calendar_events`
    - an `updated_at` trigger per table
-   - indexes for resume history, roadmap recency and calendar dates
+   - indexes for email lookup, reset-token lookup, resume history, roadmap
+     recency and calendar dates
    - the `alembic_version` bookkeeping table
 
-   The original SQL file is still available if you prefer `psql`:
+   The SQL files are still available if you prefer `psql`:
    ```bash
    psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0001_initial_schema.sql
+   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0002_auth_users.sql
    ```
-5. Profiles are created lazily by the API on first access, so no signup trigger is
-   needed across the Supabase → Neon boundary.
+5. Registration creates each account and its profile in one transaction, so no
+   external signup trigger is needed.
 
 > Use the **pooled** URL for the running API and the **direct** URL for schema
 > changes. The backend rewrites `postgres://` / `postgresql://` to
 > `postgresql+asyncpg://`, maps `sslmode` to asyncpg's `ssl`, and removes Neon's
 > `channel_binding` parameter (asyncpg negotiates SCRAM itself).
 
-### 4. Backend
+### 3. Backend
 
 From `backend/`:
 
@@ -199,10 +189,10 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 
 Copy-Item .env.example .env
-# Edit .env and fill in SUPABASE_URL, SUPABASE_ANON_KEY,
-# SUPABASE_SERVICE_ROLE_KEY and the Neon DATABASE_URL.
+# Edit .env and fill in JWT_SECRET and the Neon DATABASE_URL.
 # Optional: add GROQ_API_KEY from https://console.groq.com/keys
 # to enable model-generated assistant replies.
+# Optional: add SMTP_* settings to send password-reset emails.
 
 uvicorn app.main:app --reload --port 8000
 ```
@@ -217,6 +207,12 @@ cp .env.example .env
 uvicorn app.main:app --reload --port 8000
 ```
 
+Generate a signing key once per environment:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
 Verify:
 
 - API root: <http://localhost:8000/>
@@ -226,33 +222,33 @@ Verify:
 A healthy response reports the database, authentication and assistant components.
 If `DATABASE_URL` is missing the API still starts; routes that require persistence
 return `503` with `code: "database_unavailable"`, while catalogue-only features
-(jobs, skill gaps, guided assistant, roadmap previews) keep working.
+(jobs, skill gaps, guided assistant, roadmap previews) keep working. Accounts
+require a database.
 
-### 5. Frontend
+### 4. Frontend
 
 From `frontend/`:
 
 ```powershell
 npm install
 Copy-Item .env.example .env.local
-# Fill in VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.
 # VITE_API_BASE_URL defaults to http://localhost:8000/api/v1.
 
 npm run dev
 ```
 
-Open <http://localhost:5173>, register an account and confirm your email if your
-Supabase project requires it. If Supabase env vars are missing you will see a
-clear configuration screen instead of a broken login.
+Open <http://localhost:5173> and register an account. Sessions are stored in the
+browser (`localStorage`) and attached to API requests as bearer tokens.
 
-### 6. Docker Compose
+### 5. Docker Compose
 
 Production-style images and a Compose file are included for a one-command local
 stack:
 
 ```powershell
 Copy-Item .env.example .env
-# Fill in SUPABASE_URL, SUPABASE_ANON_KEY and DATABASE_URL.
+# Fill in JWT_SECRET and DATABASE_URL.
+# Set FRONTEND_URL if the app is not served at http://localhost:8080.
 
 docker compose build
 docker compose --profile tools run --rm migrate
@@ -267,10 +263,8 @@ The nginx container serves the SPA with history fallback, proxies `/api/` to the
 FastAPI container, and applies cache and security headers. Both images define
 health checks; Compose waits for the API before starting the web container.
 
-> `VITE_*` values are inlined at **build** time, so changing `SUPABASE_URL` or
-> `SUPABASE_ANON_KEY` requires `docker compose build frontend`.
-> The Supabase anon key is public by design; the service-role key is never passed
-> to the frontend build.
+> `VITE_*` values are inlined at **build** time, so changing
+> `VITE_API_BASE_URL` requires `docker compose build frontend`.
 
 ---
 
@@ -285,12 +279,19 @@ health checks; Compose waits for the API before starting the web container.
 | `DEBUG` | No | Verbose framework errors. Keep `false` in production. |
 | `LOG_LEVEL` | No | Python log level. |
 | `CORS_ORIGINS` | No | Comma-separated allowed browser origins. |
-| `SUPABASE_URL` | Yes (auth) | Also used to derive the JWKS endpoint. |
-| `SUPABASE_ANON_KEY` | Yes | Public key for the project. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Optional | Reserved for trusted backend tasks. Never ship to the client. |
-| `SUPABASE_JWT_SECRET` | Legacy only | HS256 secret for older Supabase projects. |
-| `SUPABASE_JWT_AUDIENCE` | No | Defaults to `authenticated`. |
-| `SUPABASE_JWT_ISSUER` | No | Overrides the derived `{SUPABASE_URL}/auth/v1` issuer. |
+| `FRONTEND_URL` | No | Base URL used in password-reset links. |
+| `JWT_SECRET` | Yes (production) | Long random key used to sign access tokens. |
+| `JWT_ALGORITHM` | No | Defaults to `HS256`. |
+| `JWT_ISSUER` | No | Defaults to `ai-career-compass`. |
+| `JWT_AUDIENCE` | No | Defaults to `ai-career-compass`. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | No | Session lifetime; defaults to 7 days. |
+| `PASSWORD_RESET_EXPIRE_MINUTES` | No | Reset-link lifetime; defaults to 30. |
+| `EXPOSE_PASSWORD_RESET_TOKEN` | No | Development-only escape hatch. Avoid in production. |
+| `SMTP_HOST` | No | Enables password-reset email delivery. |
+| `SMTP_PORT` | No | Defaults to `587`. |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | No | SMTP credentials, if the server needs them. |
+| `SMTP_FROM` | No | Sender address. |
+| `SMTP_USE_TLS` / `SMTP_USE_SSL` | No | Transport security flags. |
 | `DATABASE_URL` | Yes (persistence) | Neon **pooled** PostgreSQL connection string (`-pooler` host). |
 | `DATABASE_URL_UNPOOLED` | No | Neon direct URL for `psql`/migrations. Not read by the API. |
 | `ALEMBIC_DATABASE_URL` | No | Overrides the migration URL used by Alembic. Falls back to `DATABASE_URL`. |
@@ -304,12 +305,9 @@ health checks; Compose waits for the API before starting the web container.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `VITE_SUPABASE_URL` | Yes | Supabase project URL. |
-| `VITE_SUPABASE_ANON_KEY` | Yes | Supabase anon key. |
 | `VITE_API_BASE_URL` | No | Defaults to `http://localhost:8000/api/v1`. |
 
-> Never commit `.env`, `.env.local` or any service-role key. Only `.env.example`
-> files are tracked.
+> Never commit `.env` or `.env.local`. Only `.env.example` files are tracked.
 
 ---
 
@@ -342,18 +340,18 @@ health checks; Compose waits for the API before starting the web container.
 
 ## Testing
 
-**Backend** — 31 tests, run against an in-memory SQLite database with signed test
-JWTs:
+**Backend** — run against an isolated SQLite database with real
+registration/login flows:
 
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Coverage includes health/readiness, auth identity, profile ownership, resume
-validation and analysis, job filters, skill gaps, assistant modes, roadmap
-generate/update/delete, calendar validation and analytics, plus the SQL splitter
-used by the initial migration.
+Coverage includes health/readiness, registration and login, token validation,
+password change/reset, profile ownership, resume validation and analysis, job
+filters, skill gaps, assistant modes, roadmap generate/update/delete, calendar
+validation and analytics, plus the SQL splitter used by migrations.
 
 **Frontend** — 7 tests with Vitest + React Testing Library:
 
@@ -396,14 +394,20 @@ secrets, so pull requests from forks are safe to run.
 
 ### Authentication
 
-- The frontend signs users in with Supabase and stores the session.
-- Axios attaches `Authorization: Bearer <access_token>` to every API call.
-- The backend verifies JWTs with either the legacy HS256 secret or the project's
-  JWKS endpoint, validates issuer/audience, and resolves a `CurrentUser`.
-- Missing or invalid tokens return `401`. Protected UI routes redirect to `/login`
-  and preserve the attempted path.
-- Profiles are created lazily in Neon on first access (`GET /profiles/me` and every
-  persistence endpoint), because Supabase Auth and Neon are separate databases.
+- Accounts live in the `users` table in Neon. Passwords are stored as salted
+  Argon2 hashes; plaintext is never persisted.
+- `POST /auth/register` and `POST /auth/login` return a signed HS256 access token
+  and the account profile.
+- Axios stores the token in `localStorage` and attaches
+  `Authorization: Bearer <access_token>` to every API call.
+- The backend verifies the signature, issuer, audience and expiry, then resolves a
+  `CurrentUser`. Missing or invalid tokens return `401`; protected UI routes
+  redirect to `/login` and preserve the attempted path.
+- `POST /auth/change-password` requires the current password.
+  `POST /auth/forgot-password` creates a single-use, hashed reset token. When SMTP
+  is configured the link is emailed; otherwise development environments log it and
+  return it so the flow can be completed locally.
+- Registration also creates the user's profile in the same transaction.
 
 ### Resume analysis
 
@@ -455,12 +459,14 @@ secrets, so pull requests from forks are safe to run.
 - **Monorepo, clear boundaries**: the frontend talks to the API through one typed
   client (`src/lib/career-api.ts`); the backend keeps routers thin and logic in
   services.
-- **Identity and data split**: Supabase Auth handles sessions; Neon stores all
-  application data. The API verifies each JWT and scopes queries by user id, so no
-  cross-database foreign key or RLS policy is required.
-- **Graceful degradation**: missing Supabase or database configuration produces
-  explicit, actionable screens and `503`s instead of crashes. No feature pretends
-  to save data when it cannot.
+- **One database**: Neon stores accounts, reset tokens and all application data.
+  Foreign keys (`profiles.id → users.id`, `password_reset_tokens.user_id →
+  users.id`) keep ownership consistent and cascade on deletion.
+- **First-party authentication**: the API owns password hashing, sessions and
+  reset tokens, so no third-party identity provider is required.
+- **Graceful degradation**: missing database configuration produces explicit,
+  actionable screens and `503`s instead of crashes. No feature pretends to save
+  data when it cannot.
 - **No hardcoded secrets**: everything comes from environment variables; only
   examples are committed.
 - **Deterministic core**: resume scoring and guided advice are reproducible and
@@ -478,16 +484,16 @@ secrets, so pull requests from forks are safe to run.
 - **Job listings are curated samples**, not a live job-board integration.
 - **Resume files are not stored**; only extracted text and analysis metadata are
   retained when a database is configured.
-- **No email delivery in the app**: Supabase handles confirmation and reset emails,
-  so those flows depend on your project's email settings.
+- **Password-reset email needs SMTP**: without SMTP settings, reset links are
+  available only in development logs/responses.
 - **Single-user scope**: API ownership checks isolate users, but there
   are no teams, sharing or admin roles yet.
 - **No rate limiting** on API routes; add it at the gateway before production.
 - **Assistant quality** depends on the optional Groq key; the guided mode is
   intentionally conservative.
-- **Supabase Auth and Neon are separate databases**: deleting a Supabase user does
-  not delete their Neon rows. Add a cleanup job or admin endpoint before relying on
-  account deletion.
+- **Stateless tokens**: signing out discards the client token, but an already
+  issued token remains valid until it expires. Shorten
+  `ACCESS_TOKEN_EXPIRE_MINUTES` or add a revocation list if needed.
 - **Operations**: containers and CI are ready, but there is no managed deployment
   target, error tracking or metrics dashboard yet; structured logs and health
   checks are the current observability surface.
@@ -498,8 +504,8 @@ secrets, so pull requests from forks are safe to run.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Login page shows “Authentication is not configured” | Missing `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | Create `frontend/.env.local` and restart `npm run dev`. |
-| API returns `401 invalid authentication token` | Frontend and backend point at different Supabase projects, or session expired | Confirm the same project URL/key pair; sign in again. |
+| API fails to start in production | `JWT_SECRET` missing | Set a long random `JWT_SECRET`. |
+| Login returns `401` | Wrong email/password or expired token | Sign in again; reset the password if needed. |
 | API returns `503 database_unavailable` | `DATABASE_URL` unset or wrong | Set the Neon pooled connection string in `backend/.env`. |
 | `password authentication failed` | Wrong DB password or URL-encoding | Copy the connection string from Neon and URL-encode special characters. |
 | `SSL connection has been closed unexpectedly` | Neon suspended idle compute and the pooled connection went stale | `pool_pre_ping` is enabled; retry, and check the Neon project is active. |
@@ -520,6 +526,6 @@ secrets, so pull requests from forks are safe to run.
 
 ---
 
-Built as a Week 1 foundation and hardened in Week 2: real auth, real persistence,
-real analysis, upgraded tooling, Alembic migrations, container images and CI,
-with a clean base for live job feeds and richer AI coaching.
+Built as a Week 1 foundation and hardened in Week 2: first-party auth, real
+persistence, real analysis, upgraded tooling, Alembic migrations, container images
+and CI, with a clean base for live job feeds and richer AI coaching.

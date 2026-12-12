@@ -12,6 +12,12 @@ SCHEMA_FILE = (
     / "migrations"
     / "0001_initial_schema.sql"
 )
+AUTH_SCHEMA_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "db"
+    / "migrations"
+    / "0002_auth_users.sql"
+)
 
 
 def test_splits_top_level_statements() -> None:
@@ -62,3 +68,12 @@ def test_initial_schema_file_produces_executable_statements() -> None:
     assert any("create or replace function public.set_updated_at" in item for item in lowered)
     for table in ("profiles", "resumes", "roadmaps", "calendar_events"):
         assert any(f"create table if not exists public.{table}" in item for item in lowered)
+
+
+def test_auth_schema_file_produces_executable_statements() -> None:
+    statements = split_sql_statements(AUTH_SCHEMA_FILE.read_text(encoding="utf-8"))
+    lowered = [statement.lower() for statement in statements]
+
+    for table in ("users", "password_reset_tokens"):
+        assert any(f"create table if not exists public.{table}" in item for item in lowered)
+    assert any("foreign key (id) references public.users (id)" in item for item in lowered)
