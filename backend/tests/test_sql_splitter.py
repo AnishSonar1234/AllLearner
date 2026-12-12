@@ -1,0 +1,64 @@
+"""Tests for the SQL script splitter used by the initial migration."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from app.db.sql import split_sql_statements
+
+SCHEMA_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "db"
+    / "migrations"
+    / "0001_initial_schema.sql"
+)
+
+
+def test_splits_top_level_statements() -> None:
+    statements = split_sql_statements(
+        "create table a (id int);\ncreate table b (id int);\n"
+    )
+    assert statements == [
+        "create table a (id int)",
+        "create table b (id int)",
+    ]
+
+
+def test_keeps_dollar_quoted_function_body_intact() -> None:
+    sql = """
+    create or replace function public.touch()
+    returns trigger
+    language plpgsql
+    as $$
+    begin
+      new.updated_at = now();
+      return new;
+    end;
+    $$;
+
+    create table public.example (id int);
+    """
+    statements = split_sql_statements(sql)
+    assert len(statements) == 2
+    assert "return new;" in statements[0]
+    assert statements[0].endswith("$$")
+    assert statements[1] == "create table public.example (id int)"
+
+
+def test_ignores_semicolons_in_strings_and_comments() -> None:
+    sql = "insert into t values ('a;b'); -- keep; together\nselect 1;"
+    statements = split_sql_statements(sql)
+    assert len(statements) == 2
+    assert statements[0] == "insert into t values ('a;b')"
+    # The leading comment is intentionally kept with the next statement.
+    assert statements[1].endswith("select 1")
+
+
+def test_initial_schema_file_produces_executable_statements() -> None:
+    statements = split_sql_statements(SCHEMA_FILE.read_text(encoding="utf-8"))
+    lowered = [statement.lower() for statement in statements]
+
+    assert any("create extension if not exists" in item for item in lowered)
+    assert any("create or replace function public.set_updated_at" in item for item in lowered)
+    for table in ("profiles", "resumes", "roadmaps", "calendar_events"):
+        assert any(f"create table if not exists public.{table}" in item for item in lowered)

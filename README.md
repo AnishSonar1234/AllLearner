@@ -22,9 +22,11 @@ resume analysis and a fully navigable frontend.
   - [3. Neon database](#3-neon-database)
   - [4. Backend](#4-backend)
   - [5. Frontend](#5-frontend)
+  - [6. Docker Compose](#6-docker-compose)
 - [Environment variables](#environment-variables)
 - [Available scripts](#available-scripts)
 - [Testing](#testing)
+- [Continuous integration](#continuous-integration)
 - [How features work](#how-features-work)
 - [Design decisions](#design-decisions)
 - [Known limitations](#known-limitations)
@@ -47,6 +49,8 @@ resume analysis and a fully navigable frontend.
 | Learning Roadmap | Working | Generated stages/tasks; saved to DB when `DATABASE_URL` is set. |
 | Calendar | Working | Create, edit, complete and delete events; month + agenda views. |
 | Progress Analytics | Working | Resume trend, roadmap completion, activity, skill mix, recommendations. |
+| Container images | Working | FastAPI and nginx-served SPA, health checks and a Compose file. |
+| Continuous integration | Working | GitHub Actions: lint, tests, build, migrations and Docker images. |
 | Responsive UI | Working | Collapsible sidebar, mobile navigation, light/dark/system themes. |
 
 All screens include loading, error and empty states, and every control performs a real
@@ -58,7 +62,7 @@ action. There are no placeholder buttons or dead links.
 
 **Frontend**
 
-- React 18 + TypeScript + Vite 5
+- React 18 + TypeScript + Vite 8
 - React Router 7
 - Tailwind CSS 3 with hand-authored shadcn/ui-style Radix primitives
 - Axios (typed API client with auth interceptor)
@@ -70,6 +74,7 @@ action. There are no placeholder buttons or dead links.
 
 - FastAPI + Pydantic v2
 - SQLAlchemy 2 (async) + asyncpg, with aiosqlite for tests
+- Alembic migrations on the async engine
 - PyJWT (HS256 secret or Supabase JWKS)
 - pypdf / python-docx for resume extraction
 - pytest + FastAPI TestClient
@@ -77,7 +82,10 @@ action. There are no placeholder buttons or dead links.
 **Infrastructure**
 
 - Supabase Auth (identity) and Neon PostgreSQL (application data)
-- SQL migration in `backend/db/migrations/0001_initial_schema.sql`
+- Alembic migrations in `backend/migrations` (the original SQL file remains
+  `backend/db/migrations/0001_initial_schema.sql`)
+- Docker images for the API and an nginx-served SPA, plus `docker-compose.yml`
+- GitHub Actions CI for lint, tests, the production build, migrations and images
 
 ---
 
@@ -130,7 +138,7 @@ ai-career-compass/
 
 ### 1. Prerequisites
 
-- **Node.js 20+** (developed on Node 24) and npm
+- **Node.js 22.12+** (developed on Node 24) and npm
 - **Python 3.11+** (developed on Python 3.13)
 - A **Supabase** project (free tier is fine) for authentication
 - A **Neon** project (free tier is fine) for the PostgreSQL database
@@ -154,16 +162,24 @@ ai-career-compass/
    (the host contains `-pooler`). This becomes `DATABASE_URL`.
 3. Also copy the **direct** (non-pooled) string for schema changes; the API does
    not need it, but `psql` and migration tools should use it.
-4. Open the **SQL Editor**, paste the contents of
-   [`backend/db/migrations/0001_initial_schema.sql`](backend/db/migrations/0001_initial_schema.sql)
-   and run it. Alternatively:
+4. Do **not** run schema SQL by hand. After the backend dependencies are
+   installed (step 4), apply the Alembic migration with the **direct** URL:
    ```bash
-   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0001_initial_schema.sql
+   cd backend
+   # PowerShell: $env:ALEMBIC_DATABASE_URL="postgresql://...direct..."
+   # bash:       export ALEMBIC_DATABASE_URL="postgresql://...direct..."
+   alembic upgrade head
    ```
    It creates:
    - `profiles`, `resumes`, `roadmaps`, `calendar_events`
    - an `updated_at` trigger per table
    - indexes for resume history, roadmap recency and calendar dates
+   - the `alembic_version` bookkeeping table
+
+   The original SQL file is still available if you prefer `psql`:
+   ```bash
+   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0001_initial_schema.sql
+   ```
 5. Profiles are created lazily by the API on first access, so no signup trigger is
    needed across the Supabase → Neon boundary.
 
@@ -229,6 +245,33 @@ Open <http://localhost:5173>, register an account and confirm your email if your
 Supabase project requires it. If Supabase env vars are missing you will see a
 clear configuration screen instead of a broken login.
 
+### 6. Docker Compose
+
+Production-style images and a Compose file are included for a one-command local
+stack:
+
+```powershell
+Copy-Item .env.example .env
+# Fill in SUPABASE_URL, SUPABASE_ANON_KEY and DATABASE_URL.
+
+docker compose build
+docker compose --profile tools run --rm migrate
+docker compose up
+```
+
+- Frontend: <http://localhost:8080>
+- API: <http://localhost:8000>
+- API docs: <http://localhost:8000/docs>
+
+The nginx container serves the SPA with history fallback, proxies `/api/` to the
+FastAPI container, and applies cache and security headers. Both images define
+health checks; Compose waits for the API before starting the web container.
+
+> `VITE_*` values are inlined at **build** time, so changing `SUPABASE_URL` or
+> `SUPABASE_ANON_KEY` requires `docker compose build frontend`.
+> The Supabase anon key is public by design; the service-role key is never passed
+> to the frontend build.
+
 ---
 
 ## Environment variables
@@ -250,11 +293,12 @@ clear configuration screen instead of a broken login.
 | `SUPABASE_JWT_ISSUER` | No | Overrides the derived `{SUPABASE_URL}/auth/v1` issuer. |
 | `DATABASE_URL` | Yes (persistence) | Neon **pooled** PostgreSQL connection string (`-pooler` host). |
 | `DATABASE_URL_UNPOOLED` | No | Neon direct URL for `psql`/migrations. Not read by the API. |
+| `ALEMBIC_DATABASE_URL` | No | Overrides the migration URL used by Alembic. Falls back to `DATABASE_URL`. |
 | `GROQ_API_KEY` | No | Enables Groq-hosted LLM replies in the assistant. |
 | `GROQ_MODEL` | No | Defaults to `openai/gpt-oss-120b`. |
 | `GROQ_BASE_URL` | No | Defaults to `https://api.groq.com/openai/v1`. |
 | `MAX_RESUME_SIZE_MB` | No | Defaults to `5`. |
-| `AUTO_CREATE_TABLES` | No | Local-only shortcut. Use the SQL migration in real environments. |
+| `AUTO_CREATE_TABLES` | No | Local-only shortcut. Use Alembic migrations in real environments. |
 
 ### Frontend (`frontend/.env.local`)
 
@@ -289,12 +333,16 @@ clear configuration screen instead of a broken login.
 | `uvicorn app.main:app --reload --port 8000` | Development server. |
 | `python -m pytest` | Run the backend test suite. |
 | `ruff check .` | Lint (Ruff config in `pyproject.toml`). |
+| `alembic upgrade head` | Apply pending migrations (`ALEMBIC_DATABASE_URL` or `DATABASE_URL`). |
+| `alembic downgrade base` | Roll the schema all the way back. |
+| `alembic current` | Show the applied revision. |
+| `alembic revision --autogenerate -m "..."` | Draft a new revision from model changes. |
 
 ---
 
 ## Testing
 
-**Backend** — 27 tests, run against an in-memory SQLite database with signed test
+**Backend** — 31 tests, run against an in-memory SQLite database with signed test
 JWTs:
 
 ```powershell
@@ -304,7 +352,8 @@ cd backend
 
 Coverage includes health/readiness, auth identity, profile ownership, resume
 validation and analysis, job filters, skill gaps, assistant modes, roadmap
-generate/update/delete, calendar validation and analytics.
+generate/update/delete, calendar validation and analytics, plus the SQL splitter
+used by the initial migration.
 
 **Frontend** — 7 tests with Vitest + React Testing Library:
 
@@ -323,6 +372,23 @@ the profile header.
 cd backend; .\.venv\Scripts\python.exe -m pytest
 cd ..\frontend; npm run typecheck; npm run test; npm run build
 ```
+
+---
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pushes to `main`
+and on every pull request:
+
+| Job | Checks |
+| --- | --- |
+| Backend | `ruff check .` and `pytest` on Python 3.13. |
+| Frontend | `npm ci`, type-check, Vitest and the production build on Node 24. |
+| Migrations | `upgrade head` → `downgrade base` → `upgrade head` against PostgreSQL 17. |
+| Docker | Builds the API and web images without pushing. |
+
+Concurrency cancels superseded runs on the same branch. No workflow requires
+secrets, so pull requests from forks are safe to run.
 
 ---
 
@@ -422,8 +488,9 @@ cd ..\frontend; npm run typecheck; npm run test; npm run build
 - **Supabase Auth and Neon are separate databases**: deleting a Supabase user does
   not delete their Neon rows. Add a cleanup job or admin endpoint before relying on
   account deletion.
-- **Week 1 scope**: no deployment pipeline, migrations runner or monitoring beyond
-  structured logs and health checks.
+- **Operations**: containers and CI are ready, but there is no managed deployment
+  target, error tracking or metrics dashboard yet; structured logs and health
+  checks are the current observability surface.
 
 ---
 
@@ -449,8 +516,10 @@ cd ..\frontend; npm run typecheck; npm run test; npm run build
 - [API reference](docs/api.md)
 - [Database schema](docs/database.md)
 - [Week 1 report](WEEK1_REPORT.md)
+- [Week 2 report](WEEK2_REPORT.md)
 
 ---
 
-Built as a Week 1 foundation: real auth, real persistence, real analysis, and a
-clean base for live job feeds, richer AI coaching and deployment automation.
+Built as a Week 1 foundation and hardened in Week 2: real auth, real persistence,
+real analysis, upgraded tooling, Alembic migrations, container images and CI,
+with a clean base for live job feeds and richer AI coaching.

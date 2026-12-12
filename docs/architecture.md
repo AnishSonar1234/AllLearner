@@ -145,7 +145,7 @@ lifecycle; Neon owns the data and links to it by the same UUID.
 - `DATABASE_URL` is the Neon pooled URL; schema changes use the direct
   `DATABASE_URL_UNPOOLED` URL outside the API.
 - `init_db()` only creates tables when explicitly enabled (`AUTO_CREATE_TABLES`);
-  production uses the SQL migration for triggers, indexes and checks.
+  production uses Alembic (`backend/migrations`) for triggers, indexes and checks.
 - If no database is configured, `DbSession` raises `DatabaseUnavailableError`,
   which the app factory converts to a consistent `503` payload.
 - Profiles have no foreign key to `auth.users` (different database); the API creates
@@ -236,8 +236,42 @@ sequenceDiagram
 ## Extension points
 
 - Replace the curated job catalogue with a live provider behind `job_service`.
-- Add Alembic migrations (using the direct Neon URL) once the schema starts changing.
+- Use Alembic migrations (async engine, direct Neon URL) for every schema change.
 - Introduce background jobs for email reminders and calendar notifications.
 - Add server-side rate limiting and audit logging at the API gateway.
 - Store resume originals in S3-compatible object storage if download/history is needed.
 - Add streaming responses to the assistant for a more interactive feel.
+
+---
+
+## Deployment and operations
+
+### Images
+
+- `backend/Dockerfile`: Python 3.13 slim, non-root `app` user, runtime
+  requirements only, `uvicorn` on port 8000 and a `/health/live` probe.
+- `frontend/Dockerfile`: multi-stage Node 24 build -> nginx 1.29 alpine. Vite
+  variables are supplied as build args. nginx serves hashed assets with immutable
+  caching, falls back to `index.html` for client routes and proxies `/api/` and
+  `/health` to `backend:8000`.
+
+### Compose
+
+`docker-compose.yml` runs `backend` and `frontend`, waits on the API health check
+and exposes a `tools` profile service that runs `alembic upgrade head` once.
+Application secrets come from a root `.env` file at runtime; the frontend build
+only receives the public Supabase URL and anon key.
+
+### CI
+
+`.github/workflows/ci.yml` runs four jobs:
+
+| Job | Purpose |
+| --- | --- |
+| Backend | Ruff and pytest on Python 3.13. |
+| Frontend | `npm ci`, type-check, Vitest and production build on Node 24. |
+| Migrations | PostgreSQL 17 service; upgrade, downgrade, upgrade. |
+| Docker | Build both images with BuildKit. |
+
+No workflow secrets are required; deployment credentials belong in the target
+platform, not the repository.

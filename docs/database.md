@@ -11,7 +11,8 @@ database, so the two are linked by UUID rather than a foreign key.
 The backend connects with async SQLAlchemy + asyncpg. Tests use an in-memory
 SQLite database with the same ORM models.
 
-- Migration: [`backend/db/migrations/0001_initial_schema.sql`](../backend/db/migrations/0001_initial_schema.sql)
+- Alembic revision: [`backend/migrations/versions/0001_initial_schema.py`](../backend/migrations/versions/0001_initial_schema.py)
+- DDL executed by the revision: [`backend/db/migrations/0001_initial_schema.sql`](../backend/db/migrations/0001_initial_schema.sql)
 - ORM models: [`backend/app/db/models.py`](../backend/app/db/models.py)
 - Session/engine: [`backend/app/db/session.py`](../backend/app/db/session.py)
 
@@ -209,18 +210,29 @@ The Supabase `service_role` key is still backend-only and is never exposed throu
 
 ---
 
-## Applying the migration
+## Applying migrations
 
-### Neon SQL Editor (recommended for Week 1)
+Alembic is the supported migration runner. The initial revision executes the same
+reviewed DDL file, so the two paths cannot drift.
 
-1. Open your project at <https://console.neon.tech>.
-2. Go to **SQL Editor**.
-3. Paste the full contents of `0001_initial_schema.sql` and run it.
-4. Confirm the four tables and the `set_updated_at` triggers in the **Tables**
-   view.
+### Alembic (recommended)
 
-The script is idempotent (`create ... if not exists`, `drop trigger if exists`),
-so re-running is safe.
+```bash
+cd backend
+export ALEMBIC_DATABASE_URL="$DATABASE_URL_UNPOOLED"   # PowerShell: $env:ALEMBIC_DATABASE_URL="..."
+alembic upgrade head
+alembic current
+```
+
+`ALEMBIC_DATABASE_URL` is optional; the application `DATABASE_URL` is used when it
+is unset. Use the **direct** URL for schema changes, as Neon recommends.
+
+- `upgrade` splits `0001_initial_schema.sql` into single statements (asyncpg does
+  not accept multi-statement prepared queries) and applies them in order.
+- `downgrade base` drops the tables, the `set_updated_at` function and the
+  `pgcrypto` extension.
+- `alembic downgrade base && alembic upgrade head` is exactly what CI runs against
+  PostgreSQL 17.
 
 ### `psql` with the direct URL
 
@@ -228,15 +240,16 @@ so re-running is safe.
 psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0001_initial_schema.sql
 ```
 
-Use the **direct** URL for schema changes, as Neon recommends. The pooled URL is
-for the running application.
+The script is idempotent (`create ... if not exists`, `drop trigger if exists`),
+so running it directly remains safe. Note that this path does not populate
+`alembic_version`; use Alembic on any database you intend to migrate later.
 
 ### Local-only shortcut
 
 `AUTO_CREATE_TABLES=true` makes `init_db()` call SQLAlchemy `create_all` at
 startup. This is convenient for a throwaway database but **does not** create the
-`updated_at` triggers, indexes or check constraints. Use the SQL migration for
-anything beyond local experiments.
+`updated_at` triggers, indexes or check constraints. Use Alembic for anything
+beyond local experiments.
 
 ---
 
@@ -337,7 +350,7 @@ order by event_date, start_time;
 
 ## Future schema work
 
-- Add Alembic (using `DATABASE_URL_UNPOOLED`) before changing columns.
+- Keep Alembic (using `DATABASE_URL_UNPOOLED`) as the only way columns change.
 - Use Neon branches for preview environments and migration rehearsal.
 - Add a `resume_files` table or object storage bucket if originals must be kept.
 - Add `roadmap_task_events` for a full audit trail of progress changes.
