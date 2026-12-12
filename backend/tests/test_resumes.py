@@ -37,6 +37,7 @@ def test_analyze_resume_and_read_history(client, headers):
     assert response.status_code == 200
     body = response.json()
     assert body["persisted"] is True
+    assert body["has_file"] is True
     assert body["id"]
     assert 0 <= body["analysis"]["ats_score"] <= 100
     assert body["analysis"]["ats_score"] > 40
@@ -50,13 +51,23 @@ def test_analyze_resume_and_read_history(client, headers):
     payload = history.json()
     assert payload["total"] >= 1
     assert payload["items"][0]["filename"] == "resume.txt"
+    assert payload["items"][0]["has_file"] is True
 
     detail = client.get(f"/api/v1/resumes/{body['id']}", headers=headers)
     assert detail.status_code == 200
     assert detail.json()["ats_score"] == body["analysis"]["ats_score"]
+    assert detail.json()["has_file"] is True
+
+    download = client.get(f"/api/v1/resumes/{body['id']}/download", headers=headers)
+    assert download.status_code == 200
+    assert download.content == SAMPLE_RESUME.encode()
+    assert 'attachment; filename="resume.txt"' in download.headers["content-disposition"]
 
     deleted = client.delete(f"/api/v1/resumes/{body['id']}", headers=headers)
     assert deleted.status_code == 204
+
+    after_delete = client.get(f"/api/v1/resumes/{body['id']}/download", headers=headers)
+    assert after_delete.status_code == 404
 
 
 def test_rejects_unsupported_file_type(client, headers):

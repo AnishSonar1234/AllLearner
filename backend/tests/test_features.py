@@ -344,3 +344,179 @@ def test_analytics_summary(client, headers):
     assert len(body["activity"]) == 6
     assert body["recommendations"]
     assert any(item["category"] == "Frontend" for item in body["skill_breakdown"])
+
+
+def test_assistant_streaming_guided_mode(client, headers):
+    with client.stream(
+        "POST",
+        "/api/v1/assistant/chat/stream",
+        headers=headers,
+        json={
+            "message": "How can I improve my resume?",
+            "history": [],
+            "context": {
+                "target_role": "Frontend Developer",
+                "skills": ["React", "TypeScript"],
+                "recent_resume_score": 74,
+            },
+        },
+    ) as response:
+        assert response.status_code == 200
+        assert "text/event-stream" in response.headers["content-type"]
+        raw = "".join(response.iter_text())
+
+    assert "event: meta" in raw
+    assert "event: delta" in raw
+    assert "event: done" in raw
+    assert "74" in raw
+
+
+@pytest.mark.asyncio
+async def test_assistant_streaming_uses_groq_when_configured(monkeypatch):
+    class FakeStreamResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"Focus on "}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"TypeScript."}}]}'
+            yield "data: [DONE]"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+        def stream(self, *args, **kwargs):
+            return FakeStreamResponse()
+
+    monkeypatch.setattr(assistant_service.httpx, "AsyncClient", FakeClient)
+
+    events = [
+        chunk
+        async for chunk in assistant_service.stream_assistant_reply(
+            AssistantChatRequest(message="What next?"),
+            Settings(groq_api_key="test-groq-key"),
+        )
+    ]
+    joined = "".join(events)
+    assert '"mode": "ai"' in joined
+    assert "Focus on " in joined
+    assert "Focus on TypeScript." in joined
+
+
+def test_live_jobs_feed_and_fallback(client, headers, monkeypatch):
+    from app.services import job_service
+
+    job_service.clear_live_jobs_cache()
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "jobs": [
+                    {
+                        "id": 901,
+                        "title": "Junior Frontend Developer",
+                        "company_name": "Signal Works",
+                        "candidate_required_location": "Worldwide",
+                        "job_type": "full_time",
+                        "salary": "$70k-$90k",
+                        "category": "Software Development",
+                        "description": "<p>Build React and TypeScript interfaces with Git.</p>",
+                        "tags": ["react", "typescript"],
+                        "publication_date": "2026-12-10T10:00:00Z",
+                        "url": "https://example.com/jobs/901",
+                    }
+                ]
+            }
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+        async def get(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(job_service.httpx, "AsyncClient", FakeClient)
+
+    live = client.get(
+        "/api/v1/jobs/recommendations",
+        headers=headers,
+        params={"source": "live", "skills": "React,TypeScript"},
+    )
+    assert live.status_code == 200
+    body = live.json()
+    assert body["source"] == "live"
+    assert body["total"] == 1
+    assert body["jobs"][0]["title"] == "Junior Frontend Developer"
+    assert body["jobs"][0]["apply_url"] == "https://example.com/jobs/901"
+
+    # When live feed fails and cache is empty, it falls back cleanly to curated roles.
+    job_service.clear_live_jobs_cache()
+
+    class FailingClient(FakeClient):
+        async def get(self, *args, **kwargs):
+            raise RuntimeError("offline")
+
+    monkeypatch.setattr(job_service.httpx, "AsyncClient", FailingClient)
+    fallback = client.get(
+        "/api/v1/jobs/recommendations",
+        headers=headers,
+        params={"source": "live", "skills": "React"},
+    )
+    assert fallback.status_code == 200
+    assert fallback.json()["source"] == "curated"
+    assert fallback.json()["total"] >= 1
+
+
+def test_calendar_reminders_and_ics_export(client, headers):
+    event_date = (date.today() + timedelta(days=1)).isoformat()
+    created = client.post(
+        "/api/v1/calendar/events",
+        headers=headers,
+        json={
+            "title": "System design study",
+            "description": "Review caching patterns",
+            "event_date": event_date,
+            "start_time": "18:00:00",
+            "end_time": "19:00:00",
+            "event_type": "learning",
+            "reminder_minutes": 30,
+        },
+    )
+    assert created.status_code == 201
+    assert created.json()["reminder_minutes"] == 30
+
+    reminders = client.get("/api/v1/calendar/reminders", headers=headers)
+    assert reminders.status_code == 200
+    rem_body = reminders.json()
+    assert rem_body["total"] >= 1
+    assert rem_body["items"][0]["event"]["title"] == "System design study"
+
+    exported = client.get("/api/v1/calendar/events/export.ics", headers=headers)
+    assert exported.status_code == 200
+    assert "text/calendar" in exported.headers["content-type"]
+    assert "BEGIN:VCALENDAR" in exported.text
+    assert "SUMMARY:System design study" in exported.text
+    assert "BEGIN:VALARM" in exported.text
+    assert "TRIGGER:-PT30M" in exported.text

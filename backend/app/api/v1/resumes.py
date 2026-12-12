@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi.responses import Response
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession, OptionalDbSession
 from app.core.config import get_settings
-from app.db.models import Profile, Resume
+from app.db.models import Profile, Resume, ResumeFile
 from app.schemas.resume import (
     ResumeAnalysis,
     ResumeAnalyzeResponse,
@@ -76,27 +78,42 @@ async def analyze(
 
     resume_id: UUID | None = None
     persisted = False
+    has_file = False
     if session is not None and profile is not None:
+        clean_name = filename[:255]
+        clean_type = (file.content_type or "application/octet-stream")[:120]
         record = Resume(
             user_id=user.id,
-            filename=filename[:255],
-            content_type=(file.content_type or "")[:120],
+            filename=clean_name,
+            content_type=clean_type,
             size_bytes=len(data),
             extracted_text=text,
             ats_score=analysis["ats_score"],
             analysis=analysis,
         )
         session.add(record)
+        await session.flush()
+        session.add(
+            ResumeFile(
+                resume_id=record.id,
+                filename=clean_name,
+                content_type=clean_type,
+                size_bytes=len(data),
+                content=data,
+            )
+        )
         await session.commit()
         await session.refresh(record)
         resume_id = record.id
         persisted = True
+        has_file = True
 
     return ResumeAnalyzeResponse(
         id=resume_id,
         filename=filename,
         analyzed_at=datetime.now(UTC),
         persisted=persisted,
+        has_file=has_file,
         analysis=analysis_model,
     )
 
@@ -112,6 +129,19 @@ async def history(user: CurrentUser, session: DbSession) -> ResumeHistoryRespons
         )
     ).scalars().all()
 
+    file_ids: set[UUID] = set()
+    if rows:
+        resume_ids = [row.id for row in rows]
+        file_ids = set(
+            (
+                await session.execute(
+                    select(ResumeFile.resume_id).where(ResumeFile.resume_id.in_(resume_ids))
+                )
+            )
+            .scalars()
+            .all()
+        )
+
     items: list[ResumeHistoryItem] = []
     for row in rows:
         try:
@@ -124,6 +154,7 @@ async def history(user: CurrentUser, session: DbSession) -> ResumeHistoryRespons
                 filename=row.filename,
                 ats_score=row.ats_score,
                 created_at=row.created_at,
+                has_file=row.id in file_ids,
                 analysis=analysis,
             )
         )
@@ -141,12 +172,50 @@ async def read_resume(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
+    file_exists = (
+        await session.execute(
+            select(ResumeFile.resume_id).where(ResumeFile.resume_id == row.id)
+        )
+    ).scalar_one_or_none() is not None
     return ResumeDetailResponse(
         id=row.id,
         filename=row.filename,
         ats_score=row.ats_score,
         created_at=row.created_at,
+        has_file=file_exists,
         analysis=ResumeAnalysis.model_validate(row.analysis),
+    )
+
+
+def _safe_download_filename(filename: str) -> str:
+    cleaned = re.sub(r'[^A-Za-z0-9._-]+', "_", filename.strip())
+    return cleaned.strip("._") or "resume.txt"
+
+
+@router.get("/{resume_id}/download", summary="Download the original uploaded resume file")
+async def download_resume(
+    resume_id: UUID, user: CurrentUser, session: DbSession
+) -> Response:
+    row = (
+        await session.execute(
+            select(Resume).where(Resume.id == resume_id, Resume.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
+
+    stored = await session.get(ResumeFile, row.id)
+    if stored is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Original resume file is not available for this analysis.",
+        )
+
+    safe_name = _safe_download_filename(stored.filename)
+    return Response(
+        content=stored.content,
+        media_type=stored.content_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
 
 

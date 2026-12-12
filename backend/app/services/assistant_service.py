@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import re
+from collections.abc import AsyncIterator
 
 import httpx
 
 from app.core.config import Settings
+from app.core.metrics import metrics
 from app.schemas.assistant import AssistantChatRequest, AssistantContext
 
 logger = logging.getLogger(__name__)
@@ -143,12 +147,7 @@ def _guided_reply(message: str, context: AssistantContext) -> str:
     )
 
 
-async def _llm_reply(
-    request: AssistantChatRequest, settings: Settings
-) -> str | None:
-    if not settings.groq_api_key:
-        return None
-
+def _build_messages(request: AssistantChatRequest) -> list[dict[str, str]]:
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages.append(
         {
@@ -159,6 +158,16 @@ async def _llm_reply(
     for item in request.history[-10:]:
         messages.append({"role": item.role, "content": item.content})
     messages.append({"role": "user", "content": request.message})
+    return messages
+
+
+async def _llm_reply(
+    request: AssistantChatRequest, settings: Settings
+) -> str | None:
+    if not settings.groq_api_key:
+        return None
+
+    messages = _build_messages(request)
 
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
@@ -193,6 +202,7 @@ async def get_assistant_reply(
     mode = "ai" if reply else "guided"
     if not reply:
         reply = _guided_reply(request.message, request.context)
+    metrics.record_assistant_reply(mode)
 
     return {
         "reply": reply,
@@ -200,3 +210,108 @@ async def get_assistant_reply(
         "suggested_prompts": SUGGESTED_PROMPTS,
         "disclaimer": DISCLAIMER,
     }
+
+
+def _format_sse(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+
+def _chunk_text(text: str, words_per_chunk: int = 4) -> list[str]:
+    tokens = re.findall(r"\S+\s*", text)
+    if not tokens:
+        return [text] if text else []
+    return [
+        "".join(tokens[index : index + words_per_chunk])
+        for index in range(0, len(tokens), words_per_chunk)
+    ]
+
+
+async def stream_assistant_reply(
+    request: AssistantChatRequest, settings: Settings
+) -> AsyncIterator[str]:
+    """Yield SSE events (`meta`, `delta`, `done`) for the career assistant."""
+    if settings.groq_api_key:
+        messages = _build_messages(request)
+        emitted_any = False
+        chunks: list[str] = []
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                async with client.stream(
+                    "POST",
+                    f"{settings.groq_base_url.rstrip('/')}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.groq_api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": settings.groq_model,
+                        "messages": messages,
+                        "temperature": 0.4,
+                        "max_tokens": 700,
+                        "stream": True,
+                    },
+                ) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        try:
+                            payload = json.loads(raw)
+                            delta = payload["choices"][0]["delta"].get("content")
+                        except (ValueError, KeyError, IndexError, TypeError):
+                            continue
+                        if isinstance(delta, str) and delta:
+                            if not emitted_any:
+                                emitted_any = True
+                                yield _format_sse(
+                                    "meta",
+                                    {
+                                        "mode": "ai",
+                                        "suggested_prompts": SUGGESTED_PROMPTS,
+                                        "disclaimer": DISCLAIMER,
+                                    },
+                                )
+                            chunks.append(delta)
+                            yield _format_sse("delta", {"delta": delta})
+        except Exception:  # noqa: BLE001 - fall back to guided mode if upstream fails
+            logger.exception("Streaming LLM assistant call failed; falling back to guided mode")
+
+        if emitted_any:
+            full_reply = "".join(chunks).strip()
+            metrics.record_assistant_reply("ai")
+            yield _format_sse(
+                "done",
+                {
+                    "reply": full_reply,
+                    "mode": "ai",
+                    "suggested_prompts": SUGGESTED_PROMPTS,
+                    "disclaimer": DISCLAIMER,
+                },
+            )
+            return
+
+    guided = _guided_reply(request.message, request.context)
+    metrics.record_assistant_reply("guided")
+    yield _format_sse(
+        "meta",
+        {
+            "mode": "guided",
+            "suggested_prompts": SUGGESTED_PROMPTS,
+            "disclaimer": DISCLAIMER,
+        },
+    )
+    for chunk in _chunk_text(guided):
+        yield _format_sse("delta", {"delta": chunk})
+        await asyncio.sleep(0)
+    yield _format_sse(
+        "done",
+        {
+            "reply": guided,
+            "mode": "guided",
+            "suggested_prompts": SUGGESTED_PROMPTS,
+            "disclaimer": DISCLAIMER,
+        },
+    )

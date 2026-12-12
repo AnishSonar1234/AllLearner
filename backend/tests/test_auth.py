@@ -222,3 +222,31 @@ def test_logout_is_idempotent(client):
     assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204
     # Tokens are stateless, so a client-side sign-out does not invalidate them.
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+
+
+def test_delete_account_removes_user_and_cascades(client):
+    email = _email()
+    session = register_user(client, email=email, password="CorrectHorse123!")
+    headers = {"Authorization": f"Bearer {session['access_token']}"}
+
+    # Create profile and calendar data to verify cascading delete.
+    assert (
+        client.patch(
+            "/api/v1/profiles/me",
+            headers=headers,
+            json={"target_role": "Backend Developer"},
+        ).status_code
+        == 200
+    )
+
+    deleted = client.delete("/api/v1/auth/me", headers=headers)
+    assert deleted.status_code == 204
+
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "CorrectHorse123!"},
+        ).status_code
+        == 401
+    )

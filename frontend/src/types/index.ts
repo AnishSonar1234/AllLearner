@@ -81,6 +81,7 @@ export interface ResumeAnalyzeResponse {
   filename: string;
   analyzed_at: string;
   persisted: boolean;
+  has_file?: boolean;
   analysis: ResumeAnalysis;
 }
 
@@ -89,6 +90,7 @@ export interface ResumeHistoryItem {
   filename: string;
   ats_score: number;
   created_at: string;
+  has_file?: boolean;
   analysis: ResumeAnalysis;
 }
 
@@ -115,6 +117,7 @@ export interface JobMatch {
   match_label: string;
   matched_skills: string[];
   missing_skills: string[];
+  apply_url?: string | null;
 }
 
 export interface JobRecommendationResponse {
@@ -123,6 +126,7 @@ export interface JobRecommendationResponse {
   profile_skills: string[];
   generated_at: string;
   disclaimer: string;
+  source?: "curated" | "live";
 }
 
 export interface LearningResource {
@@ -240,6 +244,7 @@ export interface CalendarEvent {
   start_time: string | null;
   end_time: string | null;
   event_type: CalendarEventType;
+  reminder_minutes: number | null;
   completed: boolean;
   created_at: string;
   updated_at: string;
@@ -252,11 +257,25 @@ export interface CalendarEventInput {
   start_time?: string | null;
   end_time?: string | null;
   event_type: CalendarEventType;
+  reminder_minutes?: number | null;
   completed?: boolean;
 }
 
 export interface CalendarEventListResponse {
   items: CalendarEvent[];
+  total: number;
+}
+
+export interface CalendarReminderItem {
+  event: CalendarEvent;
+  starts_at: string;
+  remind_at: string;
+  due: boolean;
+  minutes_until_start: number;
+}
+
+export interface CalendarReminderListResponse {
+  items: CalendarReminderItem[];
   total: number;
 }
 
@@ -335,4 +354,5 @@ export interface JobFilters {
   remote?: boolean;
   skills?: string;
   limit?: number;
+  source?: "curated" | "live";
 }

@@ -63,6 +63,9 @@ vi.mock("@/lib/auth", () => {
     })),
     resetPassword: vi.fn(async () => persist()),
     changePassword: vi.fn(async () => undefined),
+    deleteAccount: vi.fn(async () => {
+      clear();
+    }),
   };
 });
 
@@ -115,12 +118,14 @@ vi.mock("@/lib/career-api", () => {
     analyzeResume: vi.fn(),
     fetchResumeHistory: vi.fn(async () => ({ items: [], total: 0 })),
     removeResume: vi.fn(async () => undefined),
+    downloadResumeFile: vi.fn(async () => undefined),
     fetchJobRecommendations: vi.fn(async () => ({
       jobs: [],
       total: 0,
       profile_skills: ["React", "TypeScript"],
       generated_at: now,
       disclaimer: "Curated sample roles.",
+      source: "curated",
     })),
     fetchRoles: vi.fn(async () => ({
       roles: [
@@ -137,6 +142,21 @@ vi.mock("@/lib/career-api", () => {
     })),
     fetchSkillGap: vi.fn(),
     chatWithAssistant: vi.fn(),
+    streamAssistantChat: vi.fn(async (_payload, handlers) => {
+      handlers?.onMeta?.({
+        mode: "guided",
+        suggested_prompts: ["What skills should I learn next?"],
+        disclaimer: "Educational guidance.",
+      });
+      handlers?.onDelta?.("Focus on ");
+      handlers?.onDelta?.("TypeScript.");
+      return {
+        reply: "Focus on TypeScript.",
+        mode: "guided",
+        suggested_prompts: ["What skills should I learn next?"],
+        disclaimer: "Educational guidance.",
+      };
+    }),
     generateRoadmap: vi.fn(),
     fetchLatestRoadmap: vi.fn(async () => null),
     fetchRoadmaps: vi.fn(async () => ({ items: [], total: 0 })),
@@ -146,6 +166,8 @@ vi.mock("@/lib/career-api", () => {
     createCalendarEvent: vi.fn(),
     updateCalendarEvent: vi.fn(),
     deleteCalendarEvent: vi.fn(async () => undefined),
+    fetchCalendarReminders: vi.fn(async () => ({ items: [], total: 0 })),
+    exportCalendarIcs: vi.fn(async () => undefined),
     fetchDashboardSummary: vi.fn(async () => summary),
     fetchHealth: vi.fn(),
   };
@@ -235,5 +257,29 @@ describe("protected navigation", () => {
     for (const label of ["Dashboard", "Job Matches", "Skill Gaps", "Roadmap", "Calendar", "Progress"]) {
       expect(screen.getAllByRole("link", { name: label }).length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("Week 2 product depth", () => {
+  it("streams assistant replies and shows mode badge", async () => {
+    persistSession();
+    const user = userEvent.setup();
+    await renderAt("/app/assistant");
+
+    const input = await screen.findByLabelText(/message the career assistant/i);
+    await user.type(input, "What next?");
+    await user.click(screen.getByRole("button", { name: /send message/i }));
+
+    expect(await screen.findByText("Focus on TypeScript.")).toBeInTheDocument();
+    expect(screen.getByText(/guided mode/i)).toBeInTheDocument();
+  });
+
+  it("renders job feed source selector and calendar export", async () => {
+    persistSession();
+    await renderAt("/app/jobs");
+    expect(await screen.findByLabelText(/job feed source/i)).toBeInTheDocument();
+
+    await renderAt("/app/calendar");
+    expect(await screen.findByRole("button", { name: /export \.ics/i })).toBeInTheDocument();
   });
 });

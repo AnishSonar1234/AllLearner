@@ -4,6 +4,7 @@ import {
   AUTH_EXPIRED_EVENT,
   changePassword as changePasswordRequest,
   clearStoredSession,
+  deleteAccount as deleteAccountRequest,
   fetchCurrentUser,
   getStoredUser,
   hasStoredToken,
@@ -21,6 +22,7 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, fullName: string) => Promise<void>;
   signOut: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<ForgotPasswordResponse>;
   resetPassword: (token: string, newPassword: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
@@ -88,6 +90,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const deleteAccount = React.useCallback(async () => {
+    await deleteAccountRequest();
+    setUser(null);
+  }, []);
+
   const requestPasswordReset = React.useCallback(async (email: string) => {
     return requestPasswordResetRequest(email);
   }, []);
@@ -109,6 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     signIn,
     signUp,
     signOut,
+    deleteAccount,
     requestPasswordReset,
     resetPassword,
     changePassword,

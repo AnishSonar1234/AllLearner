@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     groq_base_url: str = "https://api.groq.com/openai/v1"
 
+    # Optional live remote job feed (falls back to curated sample roles on error)
+    live_jobs_feed_url: str | None = "https://remotive.com/api/remote-jobs"
+    live_jobs_cache_seconds: int = 600
+
     max_resume_size_mb: int = 5
 
     @field_validator(
@@ -80,6 +84,7 @@ class Settings(BaseSettings):
         "smtp_from",
         "database_url",
         "groq_api_key",
+        "live_jobs_feed_url",
         mode="before",
     )
     @classmethod

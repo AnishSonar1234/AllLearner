@@ -37,3 +37,18 @@ def test_protected_endpoint_requires_auth(client):
     response = client.get("/api/v1/profiles/me")
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_metrics_endpoints_report_requests(client):
+    client.get("/health/live")
+    prom = client.get("/metrics")
+    assert prom.status_code == 200
+    assert "text/plain" in prom.headers["content-type"]
+    assert "http_requests_total" in prom.text
+    assert "process_uptime_seconds" in prom.text
+
+    summary = client.get("/api/v1/health/metrics")
+    assert summary.status_code == 200
+    body = summary.json()
+    assert body["total_requests"] >= 2
+    assert "requests_by_status_class" in body

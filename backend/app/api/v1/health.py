@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter
 
 from app.core.config import get_settings
+from app.core.metrics import metrics
 from app.db.session import check_database
 from app.schemas.common import HealthComponent, HealthResponse, LivenessResponse
 
@@ -63,3 +64,8 @@ async def health() -> HealthResponse:
 @router.get("/health/live", response_model=LivenessResponse, summary="Liveness probe")
 async def liveness() -> LivenessResponse:
     return LivenessResponse(timestamp=datetime.now(UTC))
+
+
+@router.get("/health/metrics", summary="Runtime metrics summary")
+async def health_metrics() -> dict:
+    return metrics.snapshot()

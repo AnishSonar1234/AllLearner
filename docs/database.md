@@ -284,6 +284,8 @@ is unset. Use the **direct** URL for schema changes, as Neon recommends.
   `calendar_events`, their triggers and indexes.
 - `0002_auth_users` creates `users` and `password_reset_tokens`, then adds
   `profiles.id → users.id`.
+- `0003_product_depth` creates `resume_files` (FK → `resumes.id` `on delete cascade`)
+  for original resume downloads and adds `calendar_events.reminder_minutes`.
 - `upgrade` splits each SQL file into single statements (asyncpg does not accept
   multi-statement prepared queries) and applies them in order.
 - `downgrade base` drops the tables, the `set_updated_at` function and the

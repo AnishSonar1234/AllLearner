@@ -214,3 +214,20 @@ async def reset_password(
             detail="This reset link is invalid or has expired.",
         ) from exc
     return _token_response(user, settings)
+
+
+@router.delete(
+    "/me",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Permanently delete the signed-in account and all data",
+)
+async def delete_account(user: CurrentUser, session: DbSession) -> Response:
+    account = await session.get(User, user.id)
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Account not found.",
+        )
+    await session.delete(account)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

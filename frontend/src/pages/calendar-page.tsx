@@ -14,11 +14,13 @@ import {
   subMonths,
 } from "date-fns";
 import {
+  Bell,
   CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Loader2,
   Pencil,
   Plus,
@@ -28,7 +30,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { EmptyState, PageError } from "@/components/state";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,12 +57,14 @@ import { useDocumentTitle } from "@/hooks/use-document-title";
 import {
   createCalendarEvent,
   deleteCalendarEvent,
+  exportCalendarIcs,
   fetchCalendarEvents,
+  fetchCalendarReminders,
   updateCalendarEvent,
 } from "@/lib/career-api";
 import { getApiErrorMessage } from "@/lib/api";
 import { cn, formatDate, formatTime } from "@/lib/utils";
-import type { CalendarEvent, CalendarEventType } from "@/types";
+import type { CalendarEvent, CalendarEventType, CalendarReminderItem } from "@/types";
 
 const EVENT_TYPES: CalendarEventType[] = [
   "learning",
@@ -95,6 +99,29 @@ interface EventFormState {
   start_time: string;
   end_time: string;
   event_type: CalendarEventType;
+  reminder_minutes: string;
+}
+
+const REMINDER_OPTIONS = [
+  { value: "", label: "No reminder" },
+  { value: "15", label: "15 minutes before" },
+  { value: "30", label: "30 minutes before" },
+  { value: "60", label: "1 hour before" },
+  { value: "1440", label: "1 day before" },
+];
+
+function formatReminderLabel(minutes: number | null): string | null {
+  if (minutes === null || minutes === undefined) return null;
+  if (minutes === 0) return "At start";
+  if (minutes >= 1440 && minutes % 1440 === 0) {
+    const days = minutes / 1440;
+    return `${days}d before`;
+  }
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return `${hours}h before`;
+  }
+  return `${minutes}m before`;
 }
 
 function emptyForm(date: Date): EventFormState {
@@ -105,6 +132,7 @@ function emptyForm(date: Date): EventFormState {
     start_time: "",
     end_time: "",
     event_type: "learning",
+    reminder_minutes: "",
   };
 }
 
@@ -117,6 +145,8 @@ export function CalendarPage() {
   const [cursor, setCursor] = React.useState(() => startOfMonth(new Date()));
   const [selectedDate, setSelectedDate] = React.useState(() => new Date());
   const [events, setEvents] = React.useState<CalendarEvent[]>([]);
+  const [reminders, setReminders] = React.useState<CalendarReminderItem[]>([]);
+  const [exporting, setExporting] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -135,11 +165,15 @@ export function CalendarPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetchCalendarEvents(
-        format(gridStart, "yyyy-MM-dd"),
-        format(gridEnd, "yyyy-MM-dd"),
-      );
-      setEvents(response.items);
+      const [eventsResponse, remindersResponse] = await Promise.all([
+        fetchCalendarEvents(
+          format(gridStart, "yyyy-MM-dd"),
+          format(gridEnd, "yyyy-MM-dd"),
+        ),
+        fetchCalendarReminders(168).catch(() => ({ items: [], total: 0 })),
+      ]);
+      setEvents(eventsResponse.items);
+      setReminders(remindersResponse.items);
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {
@@ -168,6 +202,10 @@ export function CalendarPage() {
       start_time: event.start_time ? event.start_time.slice(0, 5) : "",
       end_time: event.end_time ? event.end_time.slice(0, 5) : "",
       event_type: event.event_type,
+      reminder_minutes:
+        event.reminder_minutes !== null && event.reminder_minutes !== undefined
+          ? String(event.reminder_minutes)
+          : "",
     });
     setFormError(null);
     setDialogOpen(true);
@@ -193,6 +231,7 @@ export function CalendarPage() {
       start_time: form.start_time || null,
       end_time: form.end_time || null,
       event_type: form.event_type,
+      reminder_minutes: form.reminder_minutes ? Number(form.reminder_minutes) : null,
     };
 
     try {
@@ -247,17 +286,58 @@ export function CalendarPage() {
     })
     .slice(0, 5);
 
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      await exportCalendarIcs();
+      toast.success("Calendar exported (.ics)");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Calendar"
         description="Schedule learning blocks, application deadlines, interviews and networking — then keep the habit."
         action={
-          <Button onClick={() => openCreate()}>
-            <Plus className="h-4 w-4" /> Add event
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => void handleExport()}
+              disabled={exporting || events.length === 0}
+            >
+              {exporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              Export .ics
+            </Button>
+            <Button onClick={() => openCreate()}>
+              <Plus className="h-4 w-4" /> Add event
+            </Button>
+          </div>
         }
       />
+
+      {reminders.length > 0 && (
+        <Alert>
+          <Bell className="h-4 w-4 text-primary" />
+          <AlertTitle>Upcoming reminders ({reminders.length})</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center gap-2 pt-1">
+            {reminders.slice(0, 3).map((item) => (
+              <Badge key={item.event.id} variant={item.due ? "warning" : "secondary"}>
+                {item.event.title} · {formatDate(item.event.event_date, { day: "numeric", month: "short" })}
+                {item.due ? " (due now)" : ""}
+              </Badge>
+            ))}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {error ? (
         <PageError
@@ -463,6 +543,12 @@ export function CalendarPage() {
                                   {event.end_time ? ` – ${formatTime(event.end_time)}` : ""}
                                 </span>
                               )}
+                              {event.reminder_minutes !== null && event.reminder_minutes !== undefined && (
+                                <span className="inline-flex items-center gap-1 text-primary">
+                                  <Bell className="h-3 w-3" />
+                                  {formatReminderLabel(event.reminder_minutes)}
+                                </span>
+                              )}
                             </div>
                             {event.description && (
                               <p className="text-xs leading-relaxed text-muted-foreground">
@@ -648,6 +734,23 @@ export function CalendarPage() {
                   }
                 />
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="event-reminder">Reminder (optional)</Label>
+              <Select
+                id="event-reminder"
+                value={form.reminder_minutes}
+                onChange={(event) =>
+                  setForm((prev) => ({ ...prev, reminder_minutes: event.target.value }))
+                }
+              >
+                {REMINDER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
             </div>
 
             <div className="space-y-1.5">

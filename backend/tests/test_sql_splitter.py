@@ -18,6 +18,12 @@ AUTH_SCHEMA_FILE = (
     / "migrations"
     / "0002_auth_users.sql"
 )
+PRODUCT_DEPTH_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "db"
+    / "migrations"
+    / "0003_product_depth.sql"
+)
 
 
 def test_splits_top_level_statements() -> None:
@@ -77,3 +83,12 @@ def test_auth_schema_file_produces_executable_statements() -> None:
     for table in ("users", "password_reset_tokens"):
         assert any(f"create table if not exists public.{table}" in item for item in lowered)
     assert any("foreign key (id) references public.users (id)" in item for item in lowered)
+
+
+def test_product_depth_schema_file_produces_executable_statements() -> None:
+    statements = split_sql_statements(PRODUCT_DEPTH_FILE.read_text(encoding="utf-8"))
+    lowered = [statement.lower() for statement in statements]
+
+    assert any("create table if not exists public.resume_files" in item for item in lowered)
+    assert any("add column if not exists reminder_minutes" in item for item in lowered)
+    assert any("calendar_events_reminder_non_negative" in item for item in lowered)

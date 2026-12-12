@@ -8,6 +8,7 @@ import {
   Save,
   ShieldCheck,
   Sun,
+  Trash2,
   UserCog,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -67,7 +68,7 @@ const THEMES = [
 export function SettingsPage() {
   useDocumentTitle("Settings");
   const navigate = useNavigate();
-  const { user, signOut, changePassword } = useAuth();
+  const { user, signOut, changePassword, deleteAccount } = useAuth();
   const { profile, loading, error, saveProfile } = useProfile();
   const { theme, setTheme } = useTheme();
 
@@ -81,6 +82,7 @@ export function SettingsPage() {
   const [passwordSaving, setPasswordSaving] = React.useState(false);
   const [passwordError, setPasswordError] = React.useState<string | null>(null);
   const [signingOut, setSigningOut] = React.useState(false);
+  const [deletingAccount, setDeletingAccount] = React.useState(false);
 
   React.useEffect(() => {
     if (!profile) return;
@@ -164,6 +166,26 @@ export function SettingsPage() {
       toast.error(err instanceof Error ? err.message : "Could not sign out");
     } finally {
       setSigningOut(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (
+      !window.confirm(
+        "Permanently delete your account, profile, resumes, roadmaps and calendar events? This cannot be undone.",
+      )
+    ) {
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      await deleteAccount();
+      toast.success("Account deleted");
+      navigate("/", { replace: true });
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -465,7 +487,7 @@ export function SettingsPage() {
                   variant="outline"
                   className="w-full justify-start"
                   onClick={() => void handleSignOut()}
-                  disabled={signingOut}
+                  disabled={signingOut || deletingAccount}
                 >
                   {signingOut ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -474,6 +496,19 @@ export function SettingsPage() {
                   )}
                   Sign out
                 </Button>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => void handleDeleteAccount()}
+                  disabled={signingOut || deletingAccount}
+                >
+                  {deletingAccount ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  Delete account
+                </Button>
               </div>
             </CardContent>
           </Card>
@@ -481,9 +516,8 @@ export function SettingsPage() {
           <div className="rounded-xl border bg-muted/30 p-4 text-xs leading-relaxed text-muted-foreground">
             <p className="font-medium text-foreground">Your data</p>
             <p className="mt-1">
-              Profile, resumes, roadmaps and calendar events are stored in your configured
-              Neon PostgreSQL database. Resume files are processed in memory and not sent to a
-              third party.
+              Profile, resume files, roadmaps and calendar events are stored in your configured
+              Neon PostgreSQL database and cascade automatically if you delete your account.
             </p>
           </div>
         </div>

@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     Time,
@@ -113,6 +114,25 @@ class Resume(TimestampMixin, Base):
     analysis: Mapped[dict] = mapped_column(JsonType, nullable=False, default=dict)
 
 
+class ResumeFile(Base):
+    __tablename__ = "resume_files"
+
+    resume_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("resumes.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="application/octet-stream"
+    )
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Roadmap(TimestampMixin, Base):
     __tablename__ = "roadmaps"
 
@@ -148,4 +168,5 @@ class CalendarEvent(TimestampMixin, Base):
     start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     end_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False, default="learning")
+    reminder_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

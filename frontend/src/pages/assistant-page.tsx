@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { useDocumentTitle } from "@/hooks/use-document-title";
-import { chatWithAssistant, fetchResumeHistory } from "@/lib/career-api";
+import { fetchResumeHistory, streamAssistantChat } from "@/lib/career-api";
 import { getApiErrorMessage } from "@/lib/api";
 import { cn, formatDate } from "@/lib/utils";
 import { useProfile } from "@/providers/profile-provider";
@@ -86,6 +86,9 @@ export function AssistantPage() {
   const [resumeAt, setResumeAt] = React.useState<string | null>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const abortRef = React.useRef<AbortController | null>(null);
+
+  React.useEffect(() => () => abortRef.current?.abort(), []);
 
   React.useEffect(() => {
     let active = true;
@@ -107,7 +110,13 @@ export function AssistantPage() {
   }, []);
 
   React.useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+    const container = scrollRef.current;
+    if (!container) return;
+    if (typeof container.scrollTo === "function") {
+      container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    } else {
+      container.scrollTop = container.scrollHeight;
+    }
   }, [messages, sending]);
 
   const send = async (raw: string) => {
@@ -121,22 +130,53 @@ export function AssistantPage() {
     setError(null);
     setSending(true);
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let streamedStarted = false;
+
     try {
-      const response = await chatWithAssistant({
-        message: text,
-        history,
-        context: {
-          target_role: profile?.target_role || null,
-          skills: profile?.skills ?? [],
-          recent_resume_score: resumeScore,
+      const response = await streamAssistantChat(
+        {
+          message: text,
+          history,
+          context: {
+            target_role: profile?.target_role || null,
+            skills: profile?.skills ?? [],
+            recent_resume_score: resumeScore,
+          },
         },
-      });
+        {
+          signal: controller.signal,
+          onMeta: (meta) => {
+            setMode(meta.mode);
+            if (meta.suggested_prompts.length) setSuggested(meta.suggested_prompts);
+          },
+          onDelta: (delta) => {
+            if (!streamedStarted) {
+              streamedStarted = true;
+              setMessages([...nextMessages, { role: "assistant", content: delta }]);
+              return;
+            }
+            setMessages((prev) => {
+              const copy = [...prev];
+              const last = copy[copy.length - 1];
+              if (last && last.role === "assistant") {
+                copy[copy.length - 1] = { ...last, content: last.content + delta };
+              }
+              return copy;
+            });
+          },
+        },
+      );
       setMessages([...nextMessages, { role: "assistant", content: response.reply }]);
       setMode(response.mode);
       if (response.suggested_prompts.length) setSuggested(response.suggested_prompts);
     } catch (err) {
-      setError(getApiErrorMessage(err));
+      if ((err as { name?: string })?.name !== "AbortError") {
+        setError(getApiErrorMessage(err));
+      }
     } finally {
+      abortRef.current = null;
       setSending(false);
       textareaRef.current?.focus();
     }
@@ -150,6 +190,7 @@ export function AssistantPage() {
   };
 
   const resetConversation = () => {
+    abortRef.current?.abort();
     setMessages([INITIAL_MESSAGE]);
     setMode(null);
     setError(null);
@@ -183,7 +224,7 @@ export function AssistantPage() {
               <MessageBubble key={index} message={message} />
             ))}
 
-            {sending && (
+            {sending && messages[messages.length - 1]?.role === "user" && (
               <div className="flex gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 text-white">
                   <Bot className="h-4 w-4" />

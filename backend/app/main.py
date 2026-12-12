@@ -7,15 +7,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.api.v1 import router as v1_router
 from app.api.v1.health import build_health_response
 from app.core.config import get_settings
 from app.core.logging import RequestContextMiddleware, configure_logging
+from app.core.metrics import metrics
 from app.db.session import DatabaseUnavailableError, dispose_db, init_db
 from app.schemas.common import HealthResponse, LivenessResponse
 
@@ -85,6 +86,25 @@ def create_app() -> FastAPI:
             },
         )
 
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", None)
+        logger.exception(
+            "Unhandled exception on %s %s (request_id=%s)",
+            request.method,
+            request.url.path,
+            request_id,
+            exc_info=exc,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "detail": "Internal server error.",
+                "code": "internal_error",
+                "request_id": request_id,
+            },
+        )
+
     @app.get("/", tags=["meta"], summary="API information")
     async def root() -> dict:
         return {
@@ -93,6 +113,7 @@ def create_app() -> FastAPI:
             "environment": settings.environment,
             "docs": "/docs",
             "health": "/health",
+            "metrics": "/metrics",
             "api": settings.api_v1_prefix,
         }
 
@@ -108,6 +129,13 @@ def create_app() -> FastAPI:
     )
     async def liveness() -> LivenessResponse:
         return LivenessResponse(timestamp=datetime.now(UTC))
+
+    @app.get("/metrics", tags=["health"], summary="Prometheus metrics")
+    async def prometheus_metrics() -> Response:
+        return PlainTextResponse(
+            metrics.render_prometheus(),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+        )
 
     app.include_router(v1_router.api_router, prefix=settings.api_v1_prefix)
     return app

@@ -18,6 +18,7 @@ class CalendarEventBase(BaseModel):
     start_time: time | None = None
     end_time: time | None = None
     event_type: EventType = "learning"
+    reminder_minutes: int | None = Field(default=None, ge=0, le=10080)
     completed: bool = False
 
     @model_validator(mode="after")
@@ -38,6 +39,7 @@ class CalendarEventUpdate(BaseModel):
     start_time: time | None = None
     end_time: time | None = None
     event_type: EventType | None = None
+    reminder_minutes: int | None = Field(default=None, ge=0, le=10080)
     completed: bool | None = None
 
 
@@ -51,4 +53,17 @@ class CalendarEventOut(CalendarEventBase):
 
 class CalendarEventListResponse(BaseModel):
     items: list[CalendarEventOut]
+    total: int
+
+
+class CalendarReminderItem(BaseModel):
+    event: CalendarEventOut
+    starts_at: datetime
+    remind_at: datetime
+    due: bool
+    minutes_until_start: int
+
+
+class CalendarReminderListResponse(BaseModel):
+    items: list[CalendarReminderItem]
     total: int

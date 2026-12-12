@@ -39,8 +39,10 @@ These live outside the versioned prefix.
 | `GET` | `/` | No | Service name, version, docs links. |
 | `GET` | `/health` | No | Full component health. |
 | `GET` | `/health/live` | No | Cheap liveness probe. |
+| `GET` | `/metrics` | No | Prometheus text exposition metrics. |
 | `GET` | `/api/v1/health` | No | Same payload as `/health`. |
 | `GET` | `/api/v1/health/live` | No | Same payload as `/health/live`. |
+| `GET` | `/api/v1/health/metrics` | No | JSON metrics summary. |
 
 `GET /health` example:
 
@@ -172,6 +174,11 @@ Validates the single-use token, updates the password, marks the token used and
 returns a new session (same payload as login). Invalid or expired tokens return
 `400`.
 
+### `DELETE /auth/me`
+
+Permanently deletes the signed-in user account and cascades through `profiles`,
+`resumes`, `resume_files`, `roadmaps` and `calendar_events`. Returns `204 No Content`.
+
 ---
 
 ## Profile
@@ -298,6 +305,11 @@ another user.
 
 `204 No Content` on success. `404` if not found/owned.
 
+### `GET /resumes/{resume_id}/download`
+
+Streams the original uploaded resume bytes with `Content-Disposition: attachment`
+when stored in `resume_files`. Returns `404` if the resume or file is missing.
+
 ---
 
 ## Jobs
@@ -311,6 +323,7 @@ another user.
 | `remote` | boolean | `false` | When `true`, remote roles only. |
 | `skills` | string | profile skills | Comma-separated skill override. |
 | `limit` | int (1–50) | `20` | Maximum results. |
+| `source` | `curated` \| `live` | `curated` | Curated catalogue or live remote feed (falls back to curated if unreachable). |
 
 ```json
 {
@@ -440,6 +453,11 @@ Response:
 
 `mode` is `ai` when `GROQ_API_KEY` is configured, otherwise `guided`. Send prior
 turns **before** the current message in `history`.
+
+### `POST /assistant/chat/stream`
+
+Same request body as `POST /assistant/chat`, returning `text/event-stream` SSE
+events (`meta`, `delta`, `done`) for progressive token rendering.
 
 ---
 
@@ -588,6 +606,17 @@ for time order.
 ```
 
 `404` if not found/owned.
+
+### `GET /calendar/reminders`
+
+Returns upcoming uncompleted events with `reminder_minutes` configured within
+`horizon_hours` (1–720, default `168`), including `starts_at`, `remind_at`, `due`,
+and `minutes_until_start`.
+
+### `GET /calendar/events/export.ics`
+
+Exports all of the caller's calendar events as a standard RFC 5545 `.ics` file
+(`text/calendar`), including `VALARM` triggers for events with `reminder_minutes`.
 
 ---
 

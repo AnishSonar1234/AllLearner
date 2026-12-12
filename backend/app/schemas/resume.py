@@ -45,6 +45,7 @@ class ResumeAnalyzeResponse(BaseModel):
     filename: str
     analyzed_at: datetime
     persisted: bool
+    has_file: bool = False
     analysis: ResumeAnalysis
 
 
@@ -53,6 +54,7 @@ class ResumeHistoryItem(BaseModel):
     filename: str
     ats_score: int
     created_at: datetime
+    has_file: bool = False
     analysis: ResumeAnalysis
 
 

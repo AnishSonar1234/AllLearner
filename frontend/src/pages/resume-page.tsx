@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Circle,
   Clock,
+  Download,
   FileText,
   History,
   Loader2,
@@ -32,6 +33,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import {
   analyzeResume,
+  downloadResumeFile,
   fetchResumeHistory,
   removeResume,
 } from "@/lib/career-api";
@@ -52,6 +54,7 @@ interface AnalysisView {
   analyzedAt: string;
   analysis: ResumeAnalysis;
   persisted: boolean;
+  hasFile: boolean;
 }
 
 function fromAnalyzeResponse(response: ResumeAnalyzeResponse): AnalysisView {
@@ -61,6 +64,7 @@ function fromAnalyzeResponse(response: ResumeAnalyzeResponse): AnalysisView {
     analyzedAt: response.analyzed_at,
     analysis: response.analysis,
     persisted: response.persisted,
+    hasFile: Boolean(response.has_file),
   };
 }
 
@@ -71,6 +75,7 @@ function fromHistoryItem(item: ResumeHistoryItem): AnalysisView {
     analyzedAt: item.created_at,
     analysis: item.analysis,
     persisted: true,
+    hasFile: Boolean(item.has_file),
   };
 }
 
@@ -97,6 +102,19 @@ function validateFile(file: File): string | null {
 function AnalysisCard({ view }: { view: AnalysisView }) {
   const { analysis } = view;
   const presentSections = analysis.sections.filter((section) => section.present).length;
+  const [downloading, setDownloading] = React.useState(false);
+
+  const handleDownload = async () => {
+    if (!view.id) return;
+    setDownloading(true);
+    try {
+      await downloadResumeFile(view.id, view.filename);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -114,6 +132,21 @@ function AnalysisCard({ view }: { view: AnalysisView }) {
             </CardDescription>
           </div>
           <div className="flex items-center gap-4">
+            {view.id && view.hasFile && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleDownload()}
+                disabled={downloading}
+              >
+                {downloading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                Download original
+              </Button>
+            )}
             <ScoreRing score={analysis.ats_score} size={104} />
           </div>
         </CardHeader>

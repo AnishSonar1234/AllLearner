@@ -78,3 +78,8 @@ export async function changePassword(
     new_password: newPassword,
   });
 }
+
+export async function deleteAccount(): Promise<void> {
+  await api.delete("/auth/me");
+  clearStoredSession();
+}

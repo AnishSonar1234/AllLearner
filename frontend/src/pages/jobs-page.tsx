@@ -3,6 +3,7 @@ import {
   BriefcaseBusiness,
   CheckCircle2,
   Clock,
+  ExternalLink,
   MapPin,
   RefreshCw,
   Search,
@@ -137,14 +138,26 @@ function JobCard({ job }: { job: JobMatch }) {
           </div>
         )}
 
-        <Button
-          variant="ghost"
-          size="sm"
-          className="mt-auto w-fit px-0 text-xs text-muted-foreground hover:bg-transparent hover:text-primary"
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? "Show less" : "Show details"}
-        </Button>
+        <div className="mt-auto flex items-center justify-between gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-fit px-0 text-xs text-muted-foreground hover:bg-transparent hover:text-primary"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "Show less" : "Show details"}
+          </Button>
+          {job.apply_url && (
+            <a
+              href={job.apply_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            >
+              View posting <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
       </CardContent>
     </Card>
   );
@@ -157,6 +170,7 @@ export function JobsPage() {
   const [search, setSearch] = React.useState("");
   const [level, setLevel] = React.useState<"" | "entry" | "mid" | "senior">("");
   const [remote, setRemote] = React.useState(false);
+  const [source, setSource] = React.useState<"curated" | "live">("curated");
   const [skillsInput, setSkillsInput] = React.useState("");
   const [skillsTouched, setSkillsTouched] = React.useState(false);
 
@@ -170,6 +184,7 @@ export function JobsPage() {
       level?: "" | "entry" | "mid" | "senior";
       remote?: boolean;
       skills?: string;
+      source?: "curated" | "live";
     }) => {
       setLoading(true);
       setError(null);
@@ -179,6 +194,7 @@ export function JobsPage() {
           level: overrides?.level ?? level,
           remote: overrides?.remote ?? remote,
           skills: overrides?.skills ?? (skillsTouched ? skillsInput : ""),
+          source: overrides?.source ?? source,
         });
         setResult(response);
         if (!skillsTouched) {
@@ -190,7 +206,7 @@ export function JobsPage() {
         setLoading(false);
       }
     },
-    [search, level, remote, skillsInput, skillsTouched],
+    [search, level, remote, skillsInput, skillsTouched, source],
   );
 
   React.useEffect(() => {
@@ -208,9 +224,10 @@ export function JobsPage() {
     setSearch("");
     setLevel("");
     setRemote(false);
+    setSource("curated");
     setSkillsTouched(false);
     setSkillsInput(profile?.skills.join(", ") ?? "");
-    void load({ search: "", level: "", remote: false, skills: "" });
+    void load({ search: "", level: "", remote: false, skills: "", source: "curated" });
   };
 
   return (
@@ -219,18 +236,36 @@ export function JobsPage() {
         title="Job Matches"
         description="Roles ranked against your current skills, with matched strengths and honest gaps for each one."
         action={
-          <Button variant="outline" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} /> Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            <Select
+              aria-label="Job feed source"
+              value={source}
+              onChange={(event) => {
+                const nextSource = event.target.value as "curated" | "live";
+                setSource(nextSource);
+                void load({ source: nextSource });
+              }}
+              className="w-44"
+            >
+              <option value="curated">Curated sample roles</option>
+              <option value="live">Live remote feed</option>
+            </Select>
+            <Button variant="outline" onClick={() => void load()} disabled={loading}>
+              <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} /> Refresh
+            </Button>
+          </div>
         }
       />
 
       <Alert>
         <Sparkles className="h-4 w-4 text-primary" />
-        <AlertTitle>About this list</AlertTitle>
+        <AlertTitle>
+          {result?.source === "live" ? "Live remote feed" : "Curated sample catalogue"}
+        </AlertTitle>
         <AlertDescription>
-          These are curated sample roles used to demonstrate skill matching — not live vacancies.
-          Use them to see how your profile compares to realistic requirements.
+          {result?.source === "live"
+            ? "Live remote listings fetched from the configured public job feed and ranked against your skills. If the feed is unavailable, curated roles are shown automatically."
+            : "These are curated sample roles used to demonstrate skill matching. Switch to Live remote feed above to pull current remote openings."}
         </AlertDescription>
       </Alert>
 

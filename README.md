@@ -38,16 +38,17 @@ fully navigable frontend.
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Email/password accounts (register, login, logout, change/reset password) | Working | Stored in Neon; Argon2 hashes and API-issued bearer tokens. |
+| Email/password accounts (register, login, logout, change/reset/delete) | Working | Stored in Neon; Argon2 hashes, API-issued bearer tokens, and `DELETE /auth/me`. |
 | Protected routes | Working | Unauthenticated users are redirected to `/login`. |
 | Profile management | Working | Persisted to Neon PostgreSQL via `PATCH /profiles/me`. |
-| Resume Analyzer | Working | PDF/DOCX/TXT/MD extraction, ATS scoring, sections, skills, suggestions. |
-| Job Matches | Working | Curated sample roles with skill-based match scores (clearly labeled). |
+| Resume Analyzer | Working | PDF/DOCX/TXT/MD extraction, ATS scoring, sections, skills, suggestions, original file download. |
+| Job Matches | Working | Curated sample roles plus optional live remote feed (`source=live`), ranked by skill overlap. |
 | Skill Gap Analysis | Working | Role catalogue, readiness score, prioritised gaps, learning resources. |
-| AI Career Assistant | Working | Uses Groq (OpenAI-compatible API) when configured; otherwise a deterministic guided advisor. |
+| AI Career Assistant | Working | Live SSE token streaming (`POST /assistant/chat/stream`) using Groq when configured, or guided advisor. |
 | Learning Roadmap | Working | Generated stages/tasks; saved to DB when `DATABASE_URL` is set. |
-| Calendar | Working | Create, edit, complete and delete events; month + agenda views. |
+| Calendar | Working | Create, edit, complete, delete, configurable reminders, upcoming reminders banner, and `.ics` export. |
 | Progress Analytics | Working | Resume trend, roadmap completion, activity, skill mix, recommendations. |
+| Observability | Working | Request IDs, latency headers, global 500 error tracking, `/metrics` (Prometheus), `/api/v1/health/metrics`. |
 | Container images | Working | FastAPI and nginx-served SPA, health checks and a Compose file. |
 | Continuous integration | Working | GitHub Actions: lint, tests, build, migrations and Docker images. |
 | Responsive UI | Working | Collapsible sidebar, mobile navigation, light/dark/system themes. |
@@ -159,7 +160,7 @@ ai-career-compass/
    ```
    It creates:
    - `users` and `password_reset_tokens` (first-party accounts)
-   - `profiles`, `resumes`, `roadmaps`, `calendar_events`
+   - `profiles`, `resumes`, `resume_files`, `roadmaps`, `calendar_events` (with `reminder_minutes`)
    - an `updated_at` trigger per table
    - indexes for email lookup, reset-token lookup, resume history, roadmap
      recency and calendar dates
@@ -169,6 +170,7 @@ ai-career-compass/
    ```bash
    psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0001_initial_schema.sql
    psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0002_auth_users.sql
+   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0003_product_depth.sql
    ```
 5. Registration creates each account and its profile in one transaction, so no
    external signup trigger is needed.
@@ -217,6 +219,7 @@ Verify:
 
 - API root: <http://localhost:8000/>
 - Health: <http://localhost:8000/health>
+- Metrics (Prometheus): <http://localhost:8000/metrics>
 - Swagger UI: <http://localhost:8000/docs>
 
 A healthy response reports the database, authentication and assistant components.
@@ -298,6 +301,8 @@ health checks; Compose waits for the API before starting the web container.
 | `GROQ_API_KEY` | No | Enables Groq-hosted LLM replies in the assistant. |
 | `GROQ_MODEL` | No | Defaults to `openai/gpt-oss-120b`. |
 | `GROQ_BASE_URL` | No | Defaults to `https://api.groq.com/openai/v1`. |
+| `LIVE_JOBS_FEED_URL` | No | Optional remote job feed JSON endpoint (defaults to Remotive; blank disables). |
+| `LIVE_JOBS_CACHE_SECONDS` | No | In-memory cache TTL for live job feed responses; defaults to `600`. |
 | `MAX_RESUME_SIZE_MB` | No | Defaults to `5`. |
 | `AUTO_CREATE_TABLES` | No | Local-only shortcut. Use Alembic migrations in real environments. |
 
@@ -335,6 +340,7 @@ health checks; Compose waits for the API before starting the web container.
 | `alembic downgrade base` | Roll the schema all the way back. |
 | `alembic current` | Show the applied revision. |
 | `alembic revision --autogenerate -m "..."` | Draft a new revision from model changes. |
+| `python -m scripts.seed_students --count 25` | Wipe all DB data and seed sample student accounts (`student01@example.com`..`student25@example.com` / `StudentPass123!`). |
 
 ---
 
@@ -348,12 +354,14 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Coverage includes health/readiness, registration and login, token validation,
-password change/reset, profile ownership, resume validation and analysis, job
-filters, skill gaps, assistant modes, roadmap generate/update/delete, calendar
-validation and analytics, plus the SQL splitter used by migrations.
+Coverage includes health/readiness, Prometheus & JSON metrics, registration and
+login, token validation, password change/reset, account deletion, profile
+ownership, resume validation/analysis/download, curated and live job feeds,
+skill gaps, assistant JSON and SSE streaming modes, roadmap
+generate/update/delete, calendar validation/reminders/`.ics` export and
+analytics, plus the SQL splitter used by migrations (46 tests total).
 
-**Frontend** — 7 tests with Vitest + React Testing Library:
+**Frontend** — 9 tests with Vitest + React Testing Library:
 
 ```powershell
 cd frontend
@@ -361,8 +369,8 @@ npm run test
 ```
 
 Coverage includes the landing page, 404 route, protected-route redirect, login
-validation, successful sign-in and dashboard rendering, sidebar navigation, and
-the profile header.
+validation, successful sign-in and dashboard rendering, sidebar navigation, the
+profile header, assistant streaming, and job source / calendar export controls.
 
 **Full check before shipping:**
 
@@ -407,14 +415,17 @@ secrets, so pull requests from forks are safe to run.
   `POST /auth/forgot-password` creates a single-use, hashed reset token. When SMTP
   is configured the link is emailed; otherwise development environments log it and
   return it so the flow can be completed locally.
+- `DELETE /auth/me` permanently deletes the signed-in account and cascades to the
+  profile, resumes, resume files, roadmaps, and calendar events.
 - Registration also creates the user's profile in the same transaction.
 
 ### Resume analysis
 
 - Upload is streamed to the API and size-limited **before** parsing.
 - Supported: `.pdf`, `.docx`, `.txt`, `.md`, up to 5 MB.
-- Extraction runs in memory; files are not persisted, only the extracted text and
-  analysis metadata.
+- Extraction runs in memory; when a database is configured, the analysis metadata,
+  extracted text, and original file bytes (`resume_files`) are persisted so users
+  can download the original file via `GET /resumes/{id}/download`.
 - Scoring uses deterministic ATS heuristics: required sections, contact details,
   keyword coverage against the target role, readability/word count, and skill
   matches. The UI shows strengths, prioritised suggestions and detected skills.
@@ -422,7 +433,9 @@ secrets, so pull requests from forks are safe to run.
 
 ### Job recommendations
 
-- Roles come from a curated sample catalogue, clearly disclosed in the UI.
+- Supports both curated sample roles (`source=curated`, default) and an optional
+  live remote feed (`source=live`, backed by `LIVE_JOBS_FEED_URL` with TTL caching
+  and automatic fallback to curated roles if unreachable).
 - Match score combines required/preferred skill overlap and level; filters cover
   search, level, remote-only and a skill override.
 - If no `skills` query is supplied, the backend uses the signed-in user's profile
@@ -438,19 +451,35 @@ secrets, so pull requests from forks are safe to run.
 
 ### Assistant
 
-- With `GROQ_API_KEY`, the backend asks a Groq-hosted model (OpenAI-compatible
-  endpoint) for a structured, practical reply using your target role, skills and
-  latest resume score.
-- Without a key, a deterministic guided advisor produces a useful, role-aware plan.
+- Supports both standard JSON (`POST /assistant/chat`) and Server-Sent Events
+  streaming (`POST /assistant/chat/stream`) for progressive token rendering.
+- With `GROQ_API_KEY`, the backend streams from a Groq-hosted model
+  (OpenAI-compatible endpoint) using your target role, skills and latest resume
+  score.
+- Without a key (or if Groq is unavailable), a deterministic guided advisor streams
+  a role-aware plan.
 - Both modes return `mode: "ai" | "guided"`, suggested follow-ups and a disclaimer.
 - The frontend sends prior turns **before** the new message, and the backend caps
   history to the last ten messages.
 
 ### Calendar and analytics
 
-- Events are user-scoped with server-side date and time-order validation.
+- Events are user-scoped with server-side date, time-order, and reminder validation.
+- Supports configurable `reminder_minutes`, an upcoming reminders endpoint
+  (`GET /calendar/reminders`), and standard iCalendar export with `VALARM`
+  reminders (`GET /calendar/events/export.ics`).
 - Analytics aggregates resume scores, roadmap completion, event activity, skill
   categories and profile completion into one dashboard payload.
+
+### Observability
+
+- Every response includes `X-Request-ID` and `X-Process-Time-Ms`.
+- Unhandled server errors are logged with `request_id` and return a structured
+  `500` (`code: "internal_error"`).
+- `GET /metrics` exposes Prometheus text metrics (`http_requests_total`,
+  `http_request_duration_ms_*`, `http_errors_total`, `assistant_replies_total`,
+  `process_uptime_seconds`), and `GET /api/v1/health/metrics` returns a JSON
+  summary.
 
 ---
 
@@ -481,11 +510,14 @@ secrets, so pull requests from forks are safe to run.
 
 ## Known limitations
 
-- **Job listings are curated samples**, not a live job-board integration.
-- **Resume files are not stored**; only extracted text and analysis metadata are
-  retained when a database is configured.
-- **Password-reset email needs SMTP**: without SMTP settings, reset links are
-  available only in development logs/responses.
+- **Live job feed** defaults to a public remote feed (`LIVE_JOBS_FEED_URL`) and
+  falls back to curated sample roles when offline or unreachable.
+- **Resume file storage** stores uploaded files in PostgreSQL (`resume_files`,
+  capped by `MAX_RESUME_SIZE_MB`) rather than external object storage.
+- **Password-reset email and calendar reminders** — without SMTP settings,
+  reset links are available only in development logs/responses, and calendar
+  reminders surface in-app and via `.ics` `VALARM` exports rather than push/email
+  background jobs.
 - **Single-user scope**: API ownership checks isolate users, but there
   are no teams, sharing or admin roles yet.
 - **No rate limiting** on API routes; add it at the gateway before production.
@@ -494,9 +526,9 @@ secrets, so pull requests from forks are safe to run.
 - **Stateless tokens**: signing out discards the client token, but an already
   issued token remains valid until it expires. Shorten
   `ACCESS_TOKEN_EXPIRE_MINUTES` or add a revocation list if needed.
-- **Operations**: containers and CI are ready, but there is no managed deployment
-  target, error tracking or metrics dashboard yet; structured logs and health
-  checks are the current observability surface.
+- **Operations**: containers, CI, structured logs, `/metrics`, and health checks
+  are in place, while external deployment targets and Playwright browser tests
+  remain environment-dependent.
 
 ---
 

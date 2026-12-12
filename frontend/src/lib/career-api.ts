@@ -1,10 +1,16 @@
-import { api } from "@/lib/api";
+import { API_BASE_URL, api } from "@/lib/api";
+import {
+  AUTH_EXPIRED_EVENT,
+  clearStoredSession,
+  getStoredToken,
+} from "@/lib/auth-storage";
 import type {
   AssistantChatRequest,
   AssistantChatResponse,
   CalendarEvent,
   CalendarEventInput,
   CalendarEventListResponse,
+  CalendarReminderListResponse,
   DashboardSummary,
   HealthResponse,
   JobFilters,
@@ -54,6 +60,24 @@ export async function removeResume(id: string): Promise<void> {
   await api.delete(`/resumes/${id}`);
 }
 
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadResumeFile(id: string, filename: string): Promise<void> {
+  const { data } = await api.get<Blob>(`/resumes/${id}/download`, {
+    responseType: "blob",
+  });
+  triggerBlobDownload(data, filename);
+}
+
 export async function fetchJobRecommendations(
   filters: JobFilters = {},
 ): Promise<JobRecommendationResponse> {
@@ -64,6 +88,7 @@ export async function fetchJobRecommendations(
       remote: filters.remote || undefined,
       skills: filters.skills || undefined,
       limit: filters.limit ?? 20,
+      source: filters.source || undefined,
     },
   });
   return data;
@@ -86,6 +111,112 @@ export async function chatWithAssistant(
 ): Promise<AssistantChatResponse> {
   const { data } = await api.post<AssistantChatResponse>("/assistant/chat", payload);
   return data;
+}
+
+export interface AssistantStreamHandlers {
+  onMeta?: (meta: Pick<AssistantChatResponse, "mode" | "suggested_prompts" | "disclaimer">) => void;
+  onDelta?: (delta: string) => void;
+  signal?: AbortSignal;
+}
+
+export async function streamAssistantChat(
+  payload: AssistantChatRequest,
+  handlers: AssistantStreamHandlers = {},
+): Promise<AssistantChatResponse> {
+  const token = getStoredToken();
+  const response = await fetch(`${API_BASE_URL}/assistant/chat/stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+    signal: handlers.signal,
+  });
+
+  if (response.status === 401 && token) {
+    clearStoredSession();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    }
+    throw new Error("Your session may have expired. Please sign in again.");
+  }
+
+  if (!response.ok || !response.body) {
+    throw new Error(`Request failed with status ${response.status}.`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let accumulated = "";
+  let finalPayload: AssistantChatResponse | null = null;
+  let latestMeta: Pick<AssistantChatResponse, "mode" | "suggested_prompts" | "disclaimer"> = {
+    mode: "guided",
+    suggested_prompts: [],
+    disclaimer: "",
+  };
+
+  const processBlock = (block: string) => {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (!dataLines.length) return;
+    const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+    if (eventName === "meta") {
+      latestMeta = {
+        mode: parsed.mode === "ai" ? "ai" : "guided",
+        suggested_prompts: Array.isArray(parsed.suggested_prompts)
+          ? (parsed.suggested_prompts as string[])
+          : [],
+        disclaimer: typeof parsed.disclaimer === "string" ? parsed.disclaimer : "",
+      };
+      handlers.onMeta?.(latestMeta);
+    } else if (eventName === "delta" && typeof parsed.delta === "string") {
+      accumulated += parsed.delta;
+      handlers.onDelta?.(parsed.delta);
+    } else if (eventName === "done") {
+      finalPayload = {
+        reply: typeof parsed.reply === "string" ? parsed.reply : accumulated,
+        mode: parsed.mode === "ai" ? "ai" : latestMeta.mode,
+        suggested_prompts: Array.isArray(parsed.suggested_prompts)
+          ? (parsed.suggested_prompts as string[])
+          : latestMeta.suggested_prompts,
+        disclaimer:
+          typeof parsed.disclaimer === "string" ? parsed.disclaimer : latestMeta.disclaimer,
+      };
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() ?? "";
+    for (const part of parts) {
+      if (part.trim()) processBlock(part);
+    }
+  }
+  if (buffer.trim()) {
+    processBlock(buffer);
+  }
+
+  return (
+    finalPayload ?? {
+      reply: accumulated,
+      mode: latestMeta.mode,
+      suggested_prompts: latestMeta.suggested_prompts,
+      disclaimer: latestMeta.disclaimer,
+    }
+  );
 }
 
 export async function generateRoadmap(payload: RoadmapGenerateRequest): Promise<Roadmap> {
@@ -156,6 +287,22 @@ export async function updateCalendarEvent(
 
 export async function deleteCalendarEvent(id: string): Promise<void> {
   await api.delete(`/calendar/events/${id}`);
+}
+
+export async function fetchCalendarReminders(
+  horizonHours = 168,
+): Promise<CalendarReminderListResponse> {
+  const { data } = await api.get<CalendarReminderListResponse>("/calendar/reminders", {
+    params: { horizon_hours: horizonHours },
+  });
+  return data;
+}
+
+export async function exportCalendarIcs(): Promise<void> {
+  const { data } = await api.get<Blob>("/calendar/events/export.ics", {
+    responseType: "blob",
+  });
+  triggerBlobDownload(data, "career-compass-calendar.ics");
 }
 
 export async function fetchDashboardSummary(): Promise<DashboardSummary> {

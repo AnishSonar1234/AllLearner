@@ -165,18 +165,15 @@ job locally; it has not yet executed on GitHub from this environment.
 
 ---
 
-## 9. Next steps
+## 9. Next steps (remaining environment-dependent work)
 
-1. **Live services:** apply `alembic upgrade head` to Neon and exercise
-   registration → profile write → resume save against the real database.
+1. **Live services:** apply `alembic upgrade head` (including `0003_product_depth`)
+   to Neon and exercise registration → profile write → resume save against the
+   real database.
 2. **Deployment target:** publish the images and set runtime secrets, health-check
    paths and CORS origins per environment.
-3. **Observability:** add error tracking and metrics; structured request logs and
-   health checks are the current surface.
-4. **Product depth:** live job feed, resume file storage, calendar reminders and
-   assistant streaming.
-5. **Browser tests:** add Playwright once live credentials exist, then wire it into
-   CI.
+3. **Browser tests:** add Playwright end-to-end tests once live credentials or a
+   deployed preview exist, then wire them into CI.
 
 ---
 
@@ -199,10 +196,41 @@ for the full email flow.
 
 ---
 
-## 11. Bottom line
+## 11. Post-Week 2 update — Observability & product depth
 
-The Week 1 foundation is now upgraded, reproducible and CI-checked. Schema changes
-go through Alembic, both services build as containers, and the full test/lint/build
-gate runs automatically. Authentication is first-party and Neon is the only external
-database. The remaining work is deployment and live-service verification, not
-missing engineering.
+The remaining engineering items identified in Section 9 have been implemented and
+verified locally:
+
+- **Observability & error tracking:** added thread-safe in-process metrics
+  (`app/core/metrics.py`) exported at `GET /metrics` (Prometheus text format) and
+  `GET /api/v1/health/metrics` (JSON summary), plus a global unhandled exception
+  handler returning structured `500` responses with `request_id`.
+- **Assistant SSE streaming:** added `POST /api/v1/assistant/chat/stream` with live
+  Groq token streaming and automatic fallback to chunked guided streaming, wired to
+  progressive rendering in the frontend (`AssistantPage`) and `proxy_buffering off`
+  in `frontend/nginx.conf`.
+- **Live job feed:** `GET /api/v1/jobs/recommendations` now supports `source=live`
+  (backed by `LIVE_JOBS_FEED_URL` with TTL caching and automatic curated fallback)
+  plus a source selector and external posting links in `JobsPage`.
+- **Resume file storage & download:** added `resume_files` table (migration
+  `0003_product_depth`) and `GET /api/v1/resumes/{id}/download` with a download
+  action in `ResumePage`.
+- **Calendar reminders & `.ics` export:** added `reminder_minutes` on
+  `calendar_events` (migration `0003_product_depth`), `GET /api/v1/calendar/reminders`,
+  and `GET /api/v1/calendar/events/export.ics` (with `VALARM` triggers), plus
+  reminder UI and `.ics` export in `CalendarPage`.
+- **Account deletion:** added `DELETE /api/v1/auth/me` (cascading across all
+  user tables) and a Delete Account action in `SettingsPage`.
+- **Verification after final edits:** backend `pytest` **46 passed**, `ruff check .`
+  **passed**, frontend `typecheck` **passed**, Vitest **9 passed**, and Vite
+  production build **passed**.
+
+---
+
+## 12. Bottom line
+
+The Week 1 foundation is now upgraded, reproducible, observable, and feature-complete
+for all offline-verifiable Week 2 engineering items. Schema changes go through
+Alembic (`0001`–`0003`), both services build as containers, and the full
+test/lint/build gate passes. The remaining work is live-environment execution
+(Neon migration run, image publishing, and Playwright browser tests).

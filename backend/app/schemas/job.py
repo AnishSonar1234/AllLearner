@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -25,6 +26,7 @@ class JobMatch(BaseModel):
     match_label: str
     matched_skills: list[str] = Field(default_factory=list)
     missing_skills: list[str] = Field(default_factory=list)
+    apply_url: str | None = None
 
 
 class JobRecommendationResponse(BaseModel):
@@ -33,3 +35,4 @@ class JobRecommendationResponse(BaseModel):
     profile_skills: list[str]
     generated_at: datetime
     disclaimer: str
+    source: Literal["curated", "live"] = "curated"
