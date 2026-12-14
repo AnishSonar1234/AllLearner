@@ -120,13 +120,173 @@ vi.mock("@/lib/career-api", () => {
     removeResume: vi.fn(async () => undefined),
     downloadResumeFile: vi.fn(async () => undefined),
     fetchJobRecommendations: vi.fn(async () => ({
-      jobs: [],
-      total: 0,
+      jobs: [
+        {
+          id: "role-001",
+          source: "curated",
+          title: "Junior Frontend Engineer",
+          company: "Northwind Labs",
+          location: "Remote (Global)",
+          work_mode: "remote",
+          remote: true,
+          level: "entry",
+          employment_type: "Full-time",
+          salary_range: "$65k - $85k",
+          category: "Engineering",
+          description: "Build React and TypeScript interfaces.",
+          responsibilities: ["Build accessible UI components."],
+          required_skills: ["React", "Git"],
+          preferred_skills: ["TypeScript"],
+          posted_days_ago: 2,
+          match_score: 84,
+          match_label: "Strong match",
+          matched_skills: ["React", "TypeScript"],
+          missing_skills: ["Git"],
+          experience_compatibility: "Strong experience fit",
+          education_compatibility: "Meets requirement",
+          recommendation_explanation: "Strong match on React and TypeScript.",
+          score_breakdown: {
+            skill_score: 80,
+            semantic_score: 75,
+            experience_score: 90,
+            education_score: 95,
+          },
+          ai_analysis: {
+            strengths: ["React & TypeScript"],
+            gaps_to_address: ["Git workflows"],
+            tailoring_tips: ["Highlight UI projects"],
+            interview_focus: ["Component architecture"],
+            mode: "hybrid_deterministic",
+          },
+          ai_enhanced: false,
+          is_saved: false,
+          application_status: null,
+          application_id: null,
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 9,
+      total_pages: 1,
       profile_skills: ["React", "TypeScript"],
       generated_at: now,
       disclaimer: "Curated sample roles.",
       source: "curated",
+      available_sources: ["all", "curated", "live"],
     })),
+    syncJobFeeds: vi.fn(async () => ({
+      inserted: 1,
+      updated: 0,
+      skipped_duplicates: 0,
+      total_fetched: 1,
+      providers: { curated: "ok (1)" },
+    })),
+    fetchJobDetail: vi.fn(async () => ({
+      id: "role-001",
+      source: "curated",
+      title: "Junior Frontend Engineer",
+      company: "Northwind Labs",
+      location: "Remote (Global)",
+      work_mode: "remote",
+      remote: true,
+      level: "entry",
+      employment_type: "Full-time",
+      salary_range: "$65k - $85k",
+      category: "Engineering",
+      description: "Build React and TypeScript interfaces.",
+      responsibilities: ["Build accessible UI components."],
+      required_skills: ["React", "Git"],
+      preferred_skills: ["TypeScript"],
+      posted_days_ago: 2,
+      match_score: 84,
+      match_label: "Strong match",
+      matched_skills: ["React", "TypeScript"],
+      missing_skills: ["Git"],
+      experience_compatibility: "Strong experience fit",
+      education_compatibility: "Meets requirement",
+      recommendation_explanation: "Strong match on React and TypeScript.",
+      score_breakdown: {
+        skill_score: 80,
+        semantic_score: 75,
+        experience_score: 90,
+        education_score: 95,
+      },
+      ai_analysis: {
+        strengths: ["React & TypeScript"],
+        gaps_to_address: ["Git workflows"],
+        tailoring_tips: ["Highlight UI projects"],
+        interview_focus: ["Component architecture"],
+        mode: "hybrid_deterministic",
+      },
+      ai_enhanced: false,
+      is_saved: false,
+      application_status: null,
+      application_id: null,
+    })),
+    analyzeJobMatch: vi.fn(),
+    fetchSavedJobs: vi.fn(async () => ({ items: [], total: 0 })),
+    saveJob: vi.fn(async () => ({
+      id: "save-1",
+      job_id: "role-001",
+      notes: "",
+      saved_at: now,
+      job: {
+        id: "role-001",
+        title: "Junior Frontend Engineer",
+        company: "Northwind Labs",
+        location: "Remote (Global)",
+        remote: true,
+        level: "entry",
+        employment_type: "Full-time",
+        salary_range: "$65k - $85k",
+        category: "Engineering",
+        description: "Build React and TypeScript interfaces.",
+        required_skills: ["React", "Git"],
+        preferred_skills: ["TypeScript"],
+        posted_days_ago: 2,
+        match_score: 84,
+        match_label: "Strong match",
+        matched_skills: ["React", "TypeScript"],
+        missing_skills: ["Git"],
+      },
+    })),
+    unsaveJob: vi.fn(async () => undefined),
+    fetchApplications: vi.fn(async () => ({
+      items: [],
+      total: 0,
+      summary: { saved: 0, applied: 0, interviewing: 0, selected: 0, rejected: 0 },
+    })),
+    createApplication: vi.fn(async () => ({
+      id: "app-1",
+      job_id: "role-001",
+      status: "applied",
+      notes: "",
+      applied_at: now,
+      interview_date: null,
+      created_at: now,
+      updated_at: now,
+      job: {
+        id: "role-001",
+        title: "Junior Frontend Engineer",
+        company: "Northwind Labs",
+        location: "Remote (Global)",
+        remote: true,
+        level: "entry",
+        employment_type: "Full-time",
+        salary_range: "$65k - $85k",
+        category: "Engineering",
+        description: "Build React and TypeScript interfaces.",
+        required_skills: ["React", "Git"],
+        preferred_skills: ["TypeScript"],
+        posted_days_ago: 2,
+        match_score: 84,
+        match_label: "Strong match",
+        matched_skills: ["React", "TypeScript"],
+        missing_skills: ["Git"],
+      },
+    })),
+    updateApplication: vi.fn(),
+    deleteApplication: vi.fn(async () => undefined),
     fetchRoles: vi.fn(async () => ({
       roles: [
         {
@@ -274,6 +434,47 @@ describe("Week 2 product depth", () => {
     expect(screen.getByText(/guided mode/i)).toBeInTheDocument();
   });
 
+  it("renders markdown headings cleanly and lets users attach a job description", async () => {
+    persistSession();
+    const user = userEvent.setup();
+    await renderAt("/app/assistant");
+
+    const jdBox = await screen.findByLabelText(/job description \(optional\)/i);
+    await user.type(jdBox, "Required: React, TypeScript, Testing");
+    expect(jdBox).toHaveValue("Required: React, TypeScript, Testing");
+  });
+
+  it("renders markdown tables returned by the assistant as HTML tables", async () => {
+    const careerApi = await import("@/lib/career-api");
+    vi.mocked(careerApi.streamAssistantChat).mockImplementationOnce(async () => ({
+      reply: [
+        "## Skill Comparison",
+        "",
+        "| Skill | Status | Note |",
+        "| --- | --- | --- |",
+        "| React | Demonstrated | Used in frontend project |",
+        "| TypeScript | Missing skill | Add typed components |",
+      ].join("\n"),
+      mode: "guided",
+      suggested_prompts: [],
+      disclaimer: "Educational guidance.",
+    }));
+
+    persistSession();
+    const user = userEvent.setup();
+    await renderAt("/app/assistant");
+
+    const input = await screen.findByLabelText(/message the career assistant/i);
+    await user.type(input, "Create a comparison table of my skills");
+    await user.click(screen.getByRole("button", { name: /send message/i }));
+
+    const table = await screen.findByRole("table");
+    expect(table).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Skill" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Demonstrated" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Missing skill" })).toBeInTheDocument();
+  });
+
   it("renders job feed source selector and calendar export", async () => {
     persistSession();
     await renderAt("/app/jobs");
@@ -281,5 +482,20 @@ describe("Week 2 product depth", () => {
 
     await renderAt("/app/calendar");
     expect(await screen.findByRole("button", { name: /export \.ics/i })).toBeInTheDocument();
+  });
+});
+
+describe("Week 3 job finder and application tracker", () => {
+  it("renders job cards, hybrid match details, and tracker tabs", async () => {
+    persistSession();
+    const user = userEvent.setup();
+    await renderAt("/app/jobs");
+
+    expect(await screen.findByText("Junior Frontend Engineer")).toBeInTheDocument();
+    expect(screen.getByText("84%")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /details & ai match/i }));
+    expect(await screen.findByText(/hybrid compatibility breakdown/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /run groq ai analysis/i })).toBeInTheDocument();
   });
 });

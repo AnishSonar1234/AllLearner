@@ -99,34 +99,136 @@ export interface ResumeHistoryResponse {
   total: number;
 }
 
+export type WorkMode = "remote" | "hybrid" | "onsite";
+export type ApplicationStatus = "saved" | "applied" | "interviewing" | "selected" | "rejected";
+export type JobSortField = "match" | "recent" | "salary" | "company";
+export type JobSortOrder = "asc" | "desc";
+
+export interface ScoreBreakdown {
+  skill_score: number;
+  semantic_score: number;
+  experience_score: number;
+  education_score: number;
+}
+
+export interface AIJobAnalysis {
+  strengths: string[];
+  gaps_to_address: string[];
+  tailoring_tips: string[];
+  interview_focus: string[];
+  mode: string;
+  model?: string | null;
+}
+
 export interface JobMatch {
   id: string;
+  external_id?: string | null;
+  source?: string;
   title: string;
   company: string;
+  company_details?: Record<string, string>;
   location: string;
+  work_mode?: WorkMode;
   remote: boolean;
   level: "entry" | "mid" | "senior";
+  min_experience_years?: number | null;
+  max_experience_years?: number | null;
+  experience_requirements?: string;
+  education_requirement?: string;
   employment_type: string;
   salary_range: string;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  salary_currency?: string;
   category: string;
   description: string;
+  responsibilities?: string[];
   required_skills: string[];
   preferred_skills: string[];
   posted_days_ago: number;
+  posted_at?: string | null;
   match_score: number;
   match_label: string;
   matched_skills: string[];
   missing_skills: string[];
+  experience_compatibility?: string;
+  education_compatibility?: string;
+  recommendation_explanation?: string;
+  score_breakdown?: ScoreBreakdown;
+  ai_analysis?: AIJobAnalysis;
+  ai_enhanced?: boolean;
   apply_url?: string | null;
+  is_saved?: boolean;
+  application_status?: ApplicationStatus | null;
+  application_id?: string | null;
 }
 
 export interface JobRecommendationResponse {
   jobs: JobMatch[];
   total: number;
+  page?: number;
+  page_size?: number;
+  total_pages?: number;
   profile_skills: string[];
   generated_at: string;
   disclaimer: string;
-  source?: "curated" | "live";
+  source?: string;
+  available_sources?: string[];
+}
+
+export interface JobSyncResponse {
+  inserted: number;
+  updated: number;
+  skipped_duplicates: number;
+  total_fetched: number;
+  providers: Record<string, string>;
+}
+
+export interface SavedJob {
+  id: string;
+  job_id: string;
+  notes: string;
+  saved_at: string;
+  job: JobMatch;
+}
+
+export interface SavedJobListResponse {
+  items: SavedJob[];
+  total: number;
+}
+
+export interface ApplicationItem {
+  id: string;
+  job_id: string;
+  status: ApplicationStatus;
+  notes: string;
+  applied_at: string | null;
+  interview_date: string | null;
+  created_at: string;
+  updated_at: string;
+  job: JobMatch;
+}
+
+export interface ApplicationListResponse {
+  items: ApplicationItem[];
+  total: number;
+  summary: Record<string, number>;
+}
+
+export interface ApplicationCreateInput {
+  job_id: string;
+  status?: ApplicationStatus;
+  notes?: string;
+  applied_at?: string | null;
+  interview_date?: string | null;
+}
+
+export interface ApplicationUpdateInput {
+  status?: ApplicationStatus;
+  notes?: string;
+  applied_at?: string | null;
+  interview_date?: string | null;
+  clear_interview_date?: boolean;
 }
 
 export interface LearningResource {
@@ -175,6 +277,9 @@ export interface AssistantContext {
   target_role?: string | null;
   skills?: string[];
   recent_resume_score?: number | null;
+  resume_id?: string | null;
+  job_title?: string | null;
+  job_description?: string | null;
 }
 
 export interface AssistantChatRequest {
@@ -350,9 +455,19 @@ export interface HealthResponse {
 
 export interface JobFilters {
   search?: string;
+  role?: string;
+  company?: string;
+  location?: string;
+  work_mode?: WorkMode | "";
   level?: "entry" | "mid" | "senior" | "";
   remote?: boolean;
   skills?: string;
+  skill_filter?: string;
+  sort_by?: JobSortField;
+  sort_order?: JobSortOrder;
+  page?: number;
+  page_size?: number;
   limit?: number;
-  source?: "curated" | "live";
+  source?: string;
+  include_ai?: boolean;
 }

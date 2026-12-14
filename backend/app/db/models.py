@@ -8,14 +8,17 @@ from datetime import date, datetime, time
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
     Text,
     Time,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -170,3 +173,162 @@ class CalendarEvent(TimestampMixin, Base):
     event_type: Mapped[str] = mapped_column(String(32), nullable=False, default="learning")
     reminder_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class Job(TimestampMixin, Base):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        UniqueConstraint("source", "external_id", name="uq_jobs_source_external_id"),
+        CheckConstraint("work_mode IN ('remote', 'hybrid', 'onsite')", name="jobs_work_mode_check"),
+        CheckConstraint(
+            "experience_level IN ('entry', 'mid', 'senior')",
+            name="jobs_experience_level_check",
+        ),
+        Index("ix_jobs_source_posted_at", "source", "posted_at"),
+        Index("ix_jobs_work_mode_level", "work_mode", "experience_level"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    source: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    external_id: Mapped[str] = mapped_column(String(180), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    company: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    company_details: Mapped[dict] = mapped_column(JsonType, nullable=False, default=dict)
+    location: Mapped[str] = mapped_column(String(160), nullable=False, default="", index=True)
+    work_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="remote", index=True)
+    remote: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    experience_level: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="mid", index=True
+    )
+    min_experience_years: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_experience_years: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    experience_requirements: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    education_requirement: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    employment_type: Mapped[str] = mapped_column(String(40), nullable=False, default="Full-time")
+    category: Mapped[str] = mapped_column(String(80), nullable=False, default="Engineering")
+    salary_range: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    salary_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    salary_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    salary_currency: Mapped[str] = mapped_column(String(10), nullable=False, default="USD")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    responsibilities: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    required_skills: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    preferred_skills: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    apply_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    posted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class SavedJob(TimestampMixin, Base):
+    __tablename__ = "saved_jobs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id", name="uq_saved_jobs_user_job"),
+        Index("ix_saved_jobs_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class Application(TimestampMixin, Base):
+    __tablename__ = "applications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id", name="uq_applications_user_job"),
+        CheckConstraint(
+            "status IN ('saved', 'applied', 'interviewing', 'selected', 'rejected')",
+            name="applications_status_check",
+        ),
+        Index("ix_applications_user_status", "user_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="applied", index=True
+    )
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    interview_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class JobMatchResult(TimestampMixin, Base):
+    __tablename__ = "job_match_results"
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id", name="uq_job_match_results_user_job"),
+        CheckConstraint(
+            "match_score BETWEEN 0 AND 100",
+            name="job_match_results_score_range",
+        ),
+        Index("ix_job_match_results_user_score", "user_id", "match_score"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    resume_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("resumes.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    match_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skill_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    semantic_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    experience_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    education_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    matched_skills: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    missing_skills: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    experience_compatibility: Mapped[str] = mapped_column(
+        String(64), nullable=False, default=""
+    )
+    education_compatibility: Mapped[str] = mapped_column(
+        String(64), nullable=False, default=""
+    )
+    recommendation_explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    ai_analysis: Mapped[dict] = mapped_column(JsonType, nullable=False, default=dict)
+    ai_enhanced: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    profile_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, default="")

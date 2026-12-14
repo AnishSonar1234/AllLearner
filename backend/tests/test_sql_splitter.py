@@ -24,6 +24,12 @@ PRODUCT_DEPTH_FILE = (
     / "migrations"
     / "0003_product_depth.sql"
 )
+JOBS_TRACKER_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "db"
+    / "migrations"
+    / "0004_jobs_matching_tracker.sql"
+)
 
 
 def test_splits_top_level_statements() -> None:
@@ -92,3 +98,12 @@ def test_product_depth_schema_file_produces_executable_statements() -> None:
     assert any("create table if not exists public.resume_files" in item for item in lowered)
     assert any("add column if not exists reminder_minutes" in item for item in lowered)
     assert any("calendar_events_reminder_non_negative" in item for item in lowered)
+
+
+def test_jobs_matching_tracker_schema_file_produces_executable_statements() -> None:
+    statements = split_sql_statements(JOBS_TRACKER_FILE.read_text(encoding="utf-8"))
+    lowered = [statement.lower() for statement in statements]
+
+    for table in ("jobs", "saved_jobs", "applications", "job_match_results"):
+        assert any(f"create table if not exists public.{table}" in item for item in lowered)
+    assert any("uq_jobs_source_external_id" in item for item in lowered)

@@ -31,18 +31,25 @@ export function StatCard({
   } as const;
 
   const content = (
-    <Card className={cn("card-hover h-full", href && "group cursor-pointer")}>
-      <CardContent className="p-5">
+    <Card className={cn("card-hover flex h-full flex-col", href && "group cursor-pointer")}>
+      <CardContent className="flex flex-1 flex-col justify-between p-5 sm:p-5">
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-2">
+          <div className="min-w-0 flex-1 space-y-1.5">
             <p className="text-sm font-medium text-muted-foreground">{title}</p>
             <p className="text-3xl font-semibold tracking-tight">{value}</p>
             {description && (
               <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>
             )}
-            {trend && <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{trend}</p>}
+            {trend && (
+              <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{trend}</p>
+            )}
           </div>
-          <div className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-xl", tones[tone])}>
+          <div
+            className={cn(
+              "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl",
+              tones[tone],
+            )}
+          >
             <Icon className="h-5 w-5" />
           </div>
         </div>
@@ -55,5 +62,11 @@ export function StatCard({
     </Card>
   );
 
-  return href ? <Link to={href} className="block h-full">{content}</Link> : content;
+  return href ? (
+    <Link to={href} className="block h-full">
+      {content}
+    </Link>
+  ) : (
+    content
+  );
 }

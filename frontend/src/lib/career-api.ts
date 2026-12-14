@@ -5,6 +5,11 @@ import {
   getStoredToken,
 } from "@/lib/auth-storage";
 import type {
+  ApplicationCreateInput,
+  ApplicationItem,
+  ApplicationListResponse,
+  ApplicationStatus,
+  ApplicationUpdateInput,
   AssistantChatRequest,
   AssistantChatResponse,
   CalendarEvent,
@@ -14,7 +19,9 @@ import type {
   DashboardSummary,
   HealthResponse,
   JobFilters,
+  JobMatch,
   JobRecommendationResponse,
+  JobSyncResponse,
   Profile,
   ProfileUpdate,
   ResumeAnalyzeResponse,
@@ -23,6 +30,8 @@ import type {
   RoadmapGenerateRequest,
   RoadmapListResponse,
   RoleListResponse,
+  SavedJob,
+  SavedJobListResponse,
   SkillGapResponse,
 } from "@/types";
 
@@ -84,14 +93,93 @@ export async function fetchJobRecommendations(
   const { data } = await api.get<JobRecommendationResponse>("/jobs/recommendations", {
     params: {
       search: filters.search || undefined,
+      role: filters.role || undefined,
+      company: filters.company || undefined,
+      location: filters.location || undefined,
+      work_mode: filters.work_mode || undefined,
       level: filters.level || undefined,
       remote: filters.remote || undefined,
       skills: filters.skills || undefined,
-      limit: filters.limit ?? 20,
+      skill_filter: filters.skill_filter || undefined,
+      sort_by: filters.sort_by || undefined,
+      sort_order: filters.sort_order || undefined,
+      page: filters.page ?? 1,
+      page_size: filters.page_size ?? filters.limit ?? 12,
       source: filters.source || undefined,
+      include_ai: filters.include_ai || undefined,
     },
   });
   return data;
+}
+
+export async function syncJobFeeds(payload?: {
+  sources?: string[];
+  query?: string;
+  limit_per_provider?: number;
+}): Promise<JobSyncResponse> {
+  const { data } = await api.post<JobSyncResponse>("/jobs/sync", payload ?? {});
+  return data;
+}
+
+export async function fetchJobDetail(jobId: string, includeAi = false): Promise<JobMatch> {
+  const { data } = await api.get<JobMatch>(`/jobs/${encodeURIComponent(jobId)}`, {
+    params: { include_ai: includeAi || undefined },
+  });
+  return data;
+}
+
+export async function analyzeJobMatch(jobId: string, refreshAi = true): Promise<JobMatch> {
+  const { data } = await api.post<JobMatch>(`/jobs/${encodeURIComponent(jobId)}/analyze-match`, {
+    refresh_ai: refreshAi,
+  });
+  return data;
+}
+
+export async function fetchSavedJobs(): Promise<SavedJobListResponse> {
+  const { data } = await api.get<SavedJobListResponse>("/jobs/saved");
+  return data;
+}
+
+export async function saveJob(jobId: string, notes = ""): Promise<SavedJob> {
+  const { data } = await api.post<SavedJob>(`/jobs/${encodeURIComponent(jobId)}/save`, {
+    notes,
+  });
+  return data;
+}
+
+export async function unsaveJob(jobId: string): Promise<void> {
+  await api.delete(`/jobs/${encodeURIComponent(jobId)}/save`);
+}
+
+export async function fetchApplications(
+  status?: ApplicationStatus | "",
+): Promise<ApplicationListResponse> {
+  const { data } = await api.get<ApplicationListResponse>("/applications", {
+    params: { status: status || undefined },
+  });
+  return data;
+}
+
+export async function createApplication(
+  payload: ApplicationCreateInput,
+): Promise<ApplicationItem> {
+  const { data } = await api.post<ApplicationItem>("/applications", payload);
+  return data;
+}
+
+export async function updateApplication(
+  applicationId: string,
+  payload: ApplicationUpdateInput,
+): Promise<ApplicationItem> {
+  const { data } = await api.patch<ApplicationItem>(
+    `/applications/${encodeURIComponent(applicationId)}`,
+    payload,
+  );
+  return data;
+}
+
+export async function deleteApplication(applicationId: string): Promise<void> {
+  await api.delete(`/applications/${encodeURIComponent(applicationId)}`);
 }
 
 export async function fetchRoles(): Promise<RoleListResponse> {

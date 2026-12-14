@@ -23,6 +23,12 @@ erDiagram
   profiles ||--o{ resumes : "user_id"
   profiles ||--o{ roadmaps : "user_id"
   profiles ||--o{ calendar_events : "user_id"
+  profiles ||--o{ saved_jobs : "user_id"
+  profiles ||--o{ applications : "user_id"
+  profiles ||--o{ job_match_results : "user_id"
+  jobs ||--o{ saved_jobs : "job_id"
+  jobs ||--o{ applications : "job_id"
+  jobs ||--o{ job_match_results : "job_id"
 
   users {
     uuid id PK
@@ -337,6 +343,15 @@ The backend normalises this before handing it to asyncpg:
 
 `pool_pre_ping=True` and `pool_recycle=1800` are enabled, so connections closed by
 Neon's scale-to-zero are replaced instead of reused.
+
+---
+
+## Week 3 Job Finder & Application Tracker Tables (`0004_jobs_matching_tracker`)
+
+- **`public.jobs`**: Normalized job postings from curated and external providers with unique constraint `uq_jobs_source_external_id (source, external_id)` and indexes on `source`, `title`, `company`, `location`, `work_mode`, `experience_level`, and `posted_at`.
+- **`public.saved_jobs`**: User bookmarks (`user_id` FK → `profiles.id` CASCADE, `job_id` FK → `jobs.id` CASCADE, unique `(user_id, job_id)`).
+- **`public.applications`**: Per-user application lifecycle (`saved`, `applied`, `interviewing`, `selected`, `rejected`), notes, `applied_at`, and `interview_date` (unique `(user_id, job_id)`).
+- **`public.job_match_results`**: Cached hybrid scores (`match_score`, `skill_score`, `semantic_score`, `experience_score`, `education_score`), matched/missing skills, compatibility labels, and Groq contextual analysis (`ai_analysis` JSONB, `ai_enhanced` boolean, `profile_fingerprint`).
 
 ---
 

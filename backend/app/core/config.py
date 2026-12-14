@@ -65,13 +65,20 @@ class Settings(BaseSettings):
     database_url: str | None = None
     auto_create_tables: bool = False
 
-    # AI assistant (optional, Groq OpenAI-compatible API)
+    # AI assistant & job analysis (optional, Groq OpenAI-compatible API)
     groq_api_key: str | None = None
     groq_model: str = "openai/gpt-oss-120b"
     groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_timeout_seconds: float = 25.0
+    groq_max_retries: int = 2
 
-    # Optional live remote job feed (falls back to curated sample roles on error)
+    # Provider-independent job feeds (approved public APIs; curated roles always available)
     live_jobs_feed_url: str | None = "https://remotive.com/api/remote-jobs"
+    arbeitnow_feed_url: str | None = "https://www.arbeitnow.com/api/job-board-api"
+    external_jobs_feed_url: str | None = None
+    adzuna_app_id: str | None = None
+    adzuna_app_key: str | None = None
+    adzuna_country: str = "us"
     live_jobs_cache_seconds: int = 600
 
     max_resume_size_mb: int = 5
@@ -85,6 +92,10 @@ class Settings(BaseSettings):
         "database_url",
         "groq_api_key",
         "live_jobs_feed_url",
+        "arbeitnow_feed_url",
+        "external_jobs_feed_url",
+        "adzuna_app_id",
+        "adzuna_app_key",
         mode="before",
     )
     @classmethod

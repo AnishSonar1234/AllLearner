@@ -312,50 +312,65 @@ when stored in `resume_files`. Returns `404` if the resume or file is missing.
 
 ---
 
-## Jobs
+## Jobs & Application Tracker
 
-### `GET /jobs/recommendations`
+### `GET /jobs/recommendations` (and `GET /jobs`)
+
+Search, filter, sort, paginate, and rank jobs using the hybrid matching engine
+(rule-based skills 55%, semantic resume/responsibility similarity 20%, experience
+compatibility 15%, education compatibility 10%).
 
 | Query | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `search` | string | — | Case-insensitive match on title/company/description. |
-| `level` | `entry` \| `mid` \| `senior` | — | Exact level filter. |
-| `remote` | boolean | `false` | When `true`, remote roles only. |
-| `skills` | string | profile skills | Comma-separated skill override. |
-| `limit` | int (1–50) | `20` | Maximum results. |
-| `source` | `curated` \| `live` | `curated` | Curated catalogue or live remote feed (falls back to curated if unreachable). |
+| `search` | string | — | Case-insensitive search across title, company, location, description, and skills. |
+| `role` | string | — | Role/category filter. |
+| `company` | string | — | Company name filter. |
+| `location` | string | — | Location filter. |
+| `work_mode` | `remote` \| `hybrid` \| `onsite` | — | Work arrangement filter. |
+| `level` | `entry` \| `mid` \| `senior` | — | Experience level filter. |
+| `remote` | boolean | `false` | Legacy remote-only filter. |
+| `skills` | string | profile + resume skills | Comma-separated candidate skills override for scoring. |
+| `skill_filter` | string | — | Filter jobs that require or prefer any listed skill. |
+| `source` | `all` \| `curated` \| `live` \| `arbeitnow` \| `adzuna` \| `external_feed` | `curated` | Job feed source (falls back to curated if live is unreachable). |
+| `sort_by` | `match` \| `recent` \| `salary` \| `company` | `match` | Sort field. |
+| `sort_order` | `asc` \| `desc` | `desc` | Sort direction. |
+| `page` | int (1–500) | `1` | Page number. |
+| `page_size` | int (1–50) | `20` | Items per page (falls back to `limit` if omitted). |
+| `include_ai` | boolean | `false` | Optionally enrich top results with Groq contextual analysis. |
 
-```json
-{
-  "jobs": [
-    {
-      "id": "fe-001",
-      "title": "Frontend Developer",
-      "company": "Northstar Labs",
-      "location": "Remote",
-      "remote": true,
-      "level": "mid",
-      "employment_type": "Full-time",
-      "salary_range": "₹12–18 LPA",
-      "category": "Engineering",
-      "description": "Build accessible product interfaces.",
-      "required_skills": ["React", "TypeScript", "HTML/CSS"],
-      "preferred_skills": ["Testing", "Figma"],
-      "posted_days_ago": 3,
-      "match_score": 82,
-      "match_label": "Strong match",
-      "matched_skills": ["React", "TypeScript"],
-      "missing_skills": ["HTML/CSS"]
-    }
-  ],
-  "total": 1,
-  "profile_skills": ["React", "TypeScript"],
-  "generated_at": "2026-01-01T10:00:00Z",
-  "disclaimer": "These are curated sample roles for planning, not live listings."
-}
-```
+Response includes `jobs[]`, `total`, `page`, `page_size`, `total_pages`,
+`profile_skills`, `generated_at`, `disclaimer`, `source`, and `available_sources`.
+Each job includes `match_score`, `match_label`, `matched_skills`, `missing_skills`,
+`experience_compatibility`, `education_compatibility`, `recommendation_explanation`,
+`score_breakdown`, `ai_analysis`, `ai_enhanced`, `is_saved`, and `application_status`.
 
-> Jobs are curated samples, not a live feed. The response includes a disclaimer.
+### `POST /jobs/sync`
+
+Syncs normalized jobs from enabled provider adapters (`curated`, `live`/Remotive,
+`arbeitnow`, optional `adzuna` / `external_feed`) into the Neon `jobs` table,
+deduplicating on `(source, external_id)`.
+
+### `GET /jobs/{job_id}`
+
+Returns full job details and hybrid compatibility analysis (using cached
+`job_match_results` when up to date).
+
+### `POST /jobs/{job_id}/analyze-match`
+
+Runs or refreshes hybrid + Groq contextual match analysis (`{"refresh_ai": true}`)
+and stores the structured explanation in `job_match_results`. Falls back cleanly to
+the deterministic hybrid explanation when Groq is unconfigured or unavailable.
+
+### `GET /jobs/saved`, `POST /jobs/{job_id}/save`, `DELETE /jobs/{job_id}/save`
+
+Manage the signed-in user's saved job shortlist (`saved_jobs`, strictly user-scoped).
+
+### `GET /applications`, `POST /applications`, `PATCH /applications/{application_id}`, `DELETE /applications/{application_id}`
+
+Manage the signed-in user's job application tracker (`applications`, strictly user-scoped):
+- Valid statuses: `saved`, `applied`, `interviewing`, `selected`, `rejected`.
+- Supports `notes`, `applied_at`, `interview_date`, `clear_interview_date`, and status filtering via `?status=`.
+- `GET /applications` returns `items`, `total`, and `summary` counts per status.
 
 ---
 
