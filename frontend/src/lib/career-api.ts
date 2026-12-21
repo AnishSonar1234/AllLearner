@@ -16,6 +16,10 @@ import type {
   CalendarEventInput,
   CalendarEventListResponse,
   CalendarReminderListResponse,
+  ContextJobsResponse,
+  ConversationDetail,
+  ConversationListResponse,
+  ConversationSummary,
   DashboardSummary,
   HealthResponse,
   JobFilters,
@@ -24,8 +28,12 @@ import type {
   JobSyncResponse,
   Profile,
   ProfileUpdate,
+  RagReindexResponse,
+  RagStatusResponse,
   ResumeAnalyzeResponse,
   ResumeHistoryResponse,
+  ResumeImproveRequest,
+  ResumeImproveResponse,
   Roadmap,
   RoadmapGenerateRequest,
   RoadmapListResponse,
@@ -33,6 +41,8 @@ import type {
   SavedJob,
   SavedJobListResponse,
   SkillGapResponse,
+  SourceReference,
+  TokenUsage,
 } from "@/types";
 
 export async function fetchHealth(): Promise<HealthResponse> {
@@ -202,7 +212,19 @@ export async function chatWithAssistant(
 }
 
 export interface AssistantStreamHandlers {
-  onMeta?: (meta: Pick<AssistantChatResponse, "mode" | "suggested_prompts" | "disclaimer">) => void;
+  onMeta?: (
+    meta: Pick<
+      AssistantChatResponse,
+      | "mode"
+      | "suggested_prompts"
+      | "disclaimer"
+      | "sources"
+      | "rag_backend"
+      | "conversation_id"
+      | "conversation_title"
+      | "model"
+    >,
+  ) => void;
   onDelta?: (delta: string) => void;
   signal?: AbortSignal;
 }
@@ -240,10 +262,25 @@ export async function streamAssistantChat(
   let buffer = "";
   let accumulated = "";
   let finalPayload: AssistantChatResponse | null = null;
-  let latestMeta: Pick<AssistantChatResponse, "mode" | "suggested_prompts" | "disclaimer"> = {
+  let latestMeta: Pick<
+    AssistantChatResponse,
+    | "mode"
+    | "suggested_prompts"
+    | "disclaimer"
+    | "sources"
+    | "rag_backend"
+    | "conversation_id"
+    | "conversation_title"
+    | "model"
+  > = {
     mode: "guided",
     suggested_prompts: [],
     disclaimer: "",
+    sources: [],
+    rag_backend: null,
+    conversation_id: null,
+    conversation_title: null,
+    model: null,
   };
 
   const processBlock = (block: string) => {
@@ -265,6 +302,13 @@ export async function streamAssistantChat(
           ? (parsed.suggested_prompts as string[])
           : [],
         disclaimer: typeof parsed.disclaimer === "string" ? parsed.disclaimer : "",
+        sources: Array.isArray(parsed.sources) ? (parsed.sources as SourceReference[]) : [],
+        rag_backend: typeof parsed.rag_backend === "string" ? parsed.rag_backend : null,
+        conversation_id:
+          typeof parsed.conversation_id === "string" ? parsed.conversation_id : null,
+        conversation_title:
+          typeof parsed.conversation_title === "string" ? parsed.conversation_title : null,
+        model: typeof parsed.model === "string" ? parsed.model : null,
       };
       handlers.onMeta?.(latestMeta);
     } else if (eventName === "delta" && typeof parsed.delta === "string") {
@@ -279,6 +323,24 @@ export async function streamAssistantChat(
           : latestMeta.suggested_prompts,
         disclaimer:
           typeof parsed.disclaimer === "string" ? parsed.disclaimer : latestMeta.disclaimer,
+        sources: Array.isArray(parsed.sources)
+          ? (parsed.sources as SourceReference[])
+          : latestMeta.sources,
+        rag_backend:
+          typeof parsed.rag_backend === "string" ? parsed.rag_backend : latestMeta.rag_backend,
+        conversation_id:
+          typeof parsed.conversation_id === "string"
+            ? parsed.conversation_id
+            : latestMeta.conversation_id,
+        conversation_title:
+          typeof parsed.conversation_title === "string"
+            ? parsed.conversation_title
+            : latestMeta.conversation_title,
+        model: typeof parsed.model === "string" ? parsed.model : latestMeta.model,
+        usage:
+          parsed.usage && typeof parsed.usage === "object"
+            ? (parsed.usage as TokenUsage)
+            : null,
       };
     }
   };
@@ -303,8 +365,73 @@ export async function streamAssistantChat(
       mode: latestMeta.mode,
       suggested_prompts: latestMeta.suggested_prompts,
       disclaimer: latestMeta.disclaimer,
+      sources: latestMeta.sources,
+      rag_backend: latestMeta.rag_backend,
+      conversation_id: latestMeta.conversation_id,
+      conversation_title: latestMeta.conversation_title,
+      model: latestMeta.model,
+      usage: null,
     }
   );
+}
+
+export async function fetchConversations(): Promise<ConversationListResponse> {
+  const { data } = await api.get<ConversationListResponse>("/assistant/conversations");
+  return data;
+}
+
+export async function createConversation(title = "New conversation"): Promise<ConversationSummary> {
+  const { data } = await api.post<ConversationSummary>("/assistant/conversations", { title });
+  return data;
+}
+
+export async function fetchConversationDetail(
+  conversationId: string,
+): Promise<ConversationDetail> {
+  const { data } = await api.get<ConversationDetail>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}`,
+  );
+  return data;
+}
+
+export async function renameConversation(
+  conversationId: string,
+  title: string,
+): Promise<ConversationSummary> {
+  const { data } = await api.patch<ConversationSummary>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}`,
+    { title },
+  );
+  return data;
+}
+
+export async function deleteConversation(conversationId: string): Promise<void> {
+  await api.delete(`/assistant/conversations/${encodeURIComponent(conversationId)}`);
+}
+
+export async function improveResumeSection(
+  payload: ResumeImproveRequest,
+): Promise<ResumeImproveResponse> {
+  const { data } = await api.post<ResumeImproveResponse>(
+    "/assistant/resume-improve",
+    payload,
+  );
+  return data;
+}
+
+export async function fetchRagStatus(): Promise<RagStatusResponse> {
+  const { data } = await api.get<RagStatusResponse>("/assistant/rag/status");
+  return data;
+}
+
+export async function reindexRag(): Promise<RagReindexResponse> {
+  const { data } = await api.post<RagReindexResponse>("/assistant/rag/reindex");
+  return data;
+}
+
+export async function fetchContextJobs(): Promise<ContextJobsResponse> {
+  const { data } = await api.get<ContextJobsResponse>("/assistant/context-jobs");
+  return data;
 }
 
 export async function generateRoadmap(payload: RoadmapGenerateRequest): Promise<Roadmap> {

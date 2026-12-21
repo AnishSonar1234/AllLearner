@@ -332,3 +332,95 @@ class JobMatchResult(TimestampMixin, Base):
     ai_analysis: Mapped[dict] = mapped_column(JsonType, nullable=False, default=dict)
     ai_enhanced: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     profile_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+
+class ChatConversation(TimestampMixin, Base):
+    __tablename__ = "chat_conversations"
+    __table_args__ = (
+        Index("ix_chat_conversations_user_last_msg", "user_id", "last_message_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="New conversation")
+    context_metadata: Mapped[dict] = mapped_column(JsonType, nullable=False, default=dict)
+    last_message_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+
+class ChatMessageRecord(Base):
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'assistant')", name="chat_messages_role_check"),
+        Index("ix_chat_messages_conversation_created", "conversation_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    mode: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    sources: Mapped[list[dict]] = mapped_column(JsonType, nullable=False, default=list)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class RagDocumentChunk(TimestampMixin, Base):
+    __tablename__ = "rag_document_chunks"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "source_type",
+            "source_id",
+            "chunk_index",
+            name="uq_rag_chunks_user_source_idx",
+        ),
+        Index("ix_rag_chunks_user_source", "user_id", "source_type", "source_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    source_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    metadata_json: Mapped[dict] = mapped_column(JsonType, nullable=False, default=dict)
+    embedding_provider: Mapped[str] = mapped_column(String(60), nullable=False, default="local")
+    embedding_model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    embedding_dim: Mapped[int] = mapped_column(Integer, nullable=False, default=256)
+    embedding_json: Mapped[list[float]] = mapped_column(JsonType, nullable=False, default=list)

@@ -1,4 +1,4 @@
-"""AI Career Assistant with grounded resume/JD context and clean Markdown output."""
+"""AI Career Assistant with full career context, RAG retrieval, citations & clean Markdown."""
 
 from __future__ import annotations
 
@@ -18,33 +18,51 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.metrics import metrics
 from app.data.skills_catalog import canonicalize_skills
-from app.db.models import Profile, Resume
+from app.db.models import (
+    Application,
+    Job,
+    JobMatchResult,
+    Profile,
+    Resume,
+    Roadmap,
+    SavedJob,
+)
 from app.schemas.assistant import AssistantChatRequest, AssistantContext
-from app.services.groq_service import GroqService, GroqServiceError
+from app.services.groq_service import GroqService, GroqServiceError, TokenUsage
 from app.services.job_matching_service import _extract_experience_years
 from app.services.job_providers import extract_skills_from_text
+from app.services.rag_service import (
+    RetrievedChunk,
+    format_rag_context,
+    retrieve_career_context,
+)
 from app.services.resume_service import ACTION_VERBS, _detect_skills, analyze_resume
-from app.services.skill_service import target_skills_for_role
+from app.services.skill_service import RoleNotFoundError, build_skill_gap, target_skills_for_role
 
 logger = logging.getLogger(__name__)
 
 DISCLAIMER = (
-    "Guidance is based strictly on your provided profile, resume, and job context. "
+    "Guidance is based strictly on your provided profile, resume, career records, and job context. "
     "It does not guarantee ATS score changes, interviews, or hiring outcomes."
 )
 
 SUGGESTED_PROMPTS = [
-    "Explain my ATS score and how to improve my resume",
-    "Review my project descriptions against my target role",
-    "Compare my resume to the pasted job description",
-    "How should I prepare for interviews?",
+    "Why is my ATS score low and how can I improve my resume?",
+    "Which skills am I missing for my target role?",
+    "Which jobs should I apply for based on my profile?",
+    "Suggest portfolio projects for my career",
+    "Prepare interview questions for my target role",
+    "Help me plan a 4-week study schedule",
+    "Compare my resume against a specific job description",
+    "Explain a core technical concept for my role",
 ]
 
-SYSTEM_PROMPT = """You are AI Career Compass, a senior technical resume reviewer and pragmatic career coach.
+SYSTEM_PROMPT = """You are AI Career Compass, a senior Generative AI career assistant, technical resume reviewer, and pragmatic career coach.
 
 Strict grounding rules:
-- Base your feedback ONLY on the candidate's uploaded resume, profile, ATS breakdown, and job description provided in the context.
-- Never assume or invent work experience, certifications, metrics, numbers, or achievements not present in the context.
+- Base your feedback ONLY on the authenticated candidate's career context (profile, resume, ATS breakdown, skill gaps, learning roadmap, saved jobs, applications, recommendations) and the retrieved RAG sources (`[S1]`, `[S2]`, ...).
+- Cite relevant retrieved source references inline like `[S1]` or `[S2]` when stating facts from those sources.
+- Never assume or invent work experience, certifications, metrics, numbers, degrees, employers, or achievements not present in the context.
 - Never list a skill already present in "Resume detected skills" as a missing skill.
 - Clearly distinguish between:
   1. Missing skills (skills requested by the target role/JD that are absent from the resume), and
@@ -54,10 +72,20 @@ Strict grounding rules:
   - For freshers/students/entry-level candidates, focus on academic/personal projects, internships, coursework, GitHub/portfolio proof, and core technical skills. Do NOT suggest trimming >5 years of history or claiming senior-level architecture/management ownership.
   - For mid/senior candidates, focus on system ownership, technical trade-offs, leadership scope, and impact clarity.
 
+Capabilities you should handle cleanly:
+- Resume improvement & ATS score diagnostics
+- Missing skill & evidence analysis
+- Job application recommendations (referencing matched/saved/tracked jobs)
+- Career-aligned project ideas
+- Targeted technical & behavioral interview questions
+- Clear explanations of technical concepts
+- Study schedule & roadmap planning
+- Resume-vs-job comparison (including structured Markdown tables)
+
 Formatting rules:
 - Format responses in clean Markdown using concise `##` section headings and `- ` bullet points.
 - Whenever the user asks for a table, comparison table, matrix, or tabular schedule, create a clean GitHub-Flavored Markdown table (header row, `| --- | --- |` separator row, and concise rows) grounded strictly in the provided context.
-- Keep bullets and table cells specific, actionable, and concise (max ~280 words unless a detailed review is requested).
+- Keep bullets and table cells specific, actionable, and concise (max ~350 words unless a detailed review is requested).
 - Do not use emojis, decorative symbols, or excessive bold formatting.
 - Avoid repeating the same advice across multiple sections."""
 
@@ -102,6 +130,20 @@ class AssistantSnapshot:
     jd_matched_skills: list[str] = field(default_factory=list)
     jd_missing_skills: list[str] = field(default_factory=list)
     jd_missing_evidence: list[str] = field(default_factory=list)
+    # Expanded Week 4 career context from Neon PostgreSQL
+    skill_gap_readiness: int | None = None
+    skill_gap_missing: list[str] = field(default_factory=list)
+    roadmap_summary: str = ""
+    roadmap_stages: list[str] = field(default_factory=list)
+    recommended_jobs: list[dict[str, Any]] = field(default_factory=list)
+    saved_jobs: list[dict[str, Any]] = field(default_factory=list)
+    applications: list[dict[str, Any]] = field(default_factory=list)
+    # RAG retrieval results
+    rag_chunks: list[RetrievedChunk] = field(default_factory=list)
+    rag_backend: str = "in_memory"
+    rag_embedding_provider: str = "local"
+    rag_embedding_model: str = ""
+    rag_indexed_chunks: int = 0
 
 
 def _infer_experience_tier(
@@ -154,7 +196,6 @@ def _extract_project_lines(resume_text: str) -> list[str]:
     if not resume_text.strip():
         return []
 
-    # Try splitting on newlines first; extracted PDF/DOCX text may be single-line.
     raw_lines = [line.strip(" -•*\t") for line in resume_text.splitlines() if line.strip()]
     if len(raw_lines) <= 2:
         raw_lines = [
@@ -189,11 +230,12 @@ def _extract_project_lines(resume_text: str) -> list[str]:
     return project_hits
 
 
-def _split_evidence_skills(resume_text: str, detected_skills: list[str]) -> tuple[list[str], list[str]]:
+def _split_evidence_skills(
+    resume_text: str, detected_skills: list[str]
+) -> tuple[list[str], list[str]]:
     if not resume_text.strip() or not detected_skills:
         return [], []
 
-    # Remove the dedicated "Skills: ..." segment when checking if a skill has narrative proof
     body_without_skill_list = re.sub(
         r"(?:technical\s+)?skills\s*[:\-].{0,260}",
         " ",
@@ -217,6 +259,8 @@ def build_snapshot_from_inputs(
     *,
     profile: Profile | None = None,
     resume: Resume | None = None,
+    job_title_override: str = "",
+    job_description_override: str = "",
 ) -> AssistantSnapshot:
     target_role = (context.target_role or (profile.target_role if profile else "") or "").strip()
     headline = (profile.headline if profile else "") or ""
@@ -248,7 +292,9 @@ def build_snapshot_from_inputs(
 
     sections_raw = analysis.get("sections") or []
     present_sections = [s["name"] for s in sections_raw if isinstance(s, dict) and s.get("present")]
-    missing_sections = [s["name"] for s in sections_raw if isinstance(s, dict) and not s.get("present")]
+    missing_sections = [
+        s["name"] for s in sections_raw if isinstance(s, dict) and not s.get("present")
+    ]
 
     skills_block = analysis.get("skills") or {}
     if isinstance(skills_block, dict) and skills_block.get("detected"):
@@ -279,10 +325,9 @@ def build_snapshot_from_inputs(
     with_ev, lacking_ev = _split_evidence_skills(resume_text, detected_skills)
     projects = _extract_project_lines(resume_text)
 
-    job_title = (context.job_title or "").strip()
-    job_description = (context.job_description or "").strip()
+    job_title = (context.job_title or job_title_override or "").strip()
+    job_description = (context.job_description or job_description_override or "").strip()
 
-    # Determine target skills strictly from JD if provided, otherwise from target_role catalog.
     target_skills: list[str] = []
     if job_description or job_title:
         target_skills = extract_skills_from_text(f"{job_title}\n{job_description}")
@@ -303,15 +348,23 @@ def build_snapshot_from_inputs(
             if resume_text and low not in evidenced_lookup and skill not in jd_missing_evidence:
                 jd_missing_evidence.append(skill)
         elif low in profile_lookup:
-            # Known on user's profile, but not demonstrated in the uploaded resume
             jd_missing_evidence.append(skill)
         else:
             jd_missing_skills.append(skill)
 
-    # Also include skills listed only in Skills section as lacking narrative evidence
     for skill in lacking_ev:
         if skill not in jd_missing_evidence:
             jd_missing_evidence.append(skill)
+
+    skill_gap_readiness: int | None = None
+    skill_gap_missing: list[str] = []
+    if target_role:
+        try:
+            gap = build_skill_gap(target_role, canonicalize_skills(profile_skills + detected_skills))
+            skill_gap_readiness = int(gap["readiness_score"])
+            skill_gap_missing = [g["skill"] for g in gap["gaps"][:8]]
+        except RoleNotFoundError:
+            pass
 
     return AssistantSnapshot(
         target_role=target_role,
@@ -342,6 +395,8 @@ def build_snapshot_from_inputs(
         jd_matched_skills=jd_matched,
         jd_missing_skills=jd_missing_skills,
         jd_missing_evidence=jd_missing_evidence[:8],
+        skill_gap_readiness=skill_gap_readiness,
+        skill_gap_missing=skill_gap_missing,
     )
 
 
@@ -350,9 +405,21 @@ async def load_assistant_snapshot(
     *,
     user_id: UUID,
     context: AssistantContext,
+    query: str = "",
+    settings: Settings | None = None,
+    use_rag: bool = True,
 ) -> AssistantSnapshot:
     profile: Profile | None = None
     resume: Resume | None = None
+    selected_resume_id: UUID | None = None
+    job_title_override = ""
+    job_description_override = ""
+
+    roadmap_summary = ""
+    roadmap_stages: list[str] = []
+    recommended_jobs: list[dict[str, Any]] = []
+    saved_jobs: list[dict[str, Any]] = []
+    applications: list[dict[str, Any]] = []
 
     if session is not None:
         profile = await session.get(Profile, user_id)
@@ -364,6 +431,8 @@ async def load_assistant_snapshot(
                         select(Resume).where(Resume.id == parsed_id, Resume.user_id == user_id)
                     )
                 ).scalar_one_or_none()
+                if resume is not None:
+                    selected_resume_id = resume.id
             except ValueError:
                 resume = None
         if resume is None and not context.resume_text:
@@ -375,8 +444,154 @@ async def load_assistant_snapshot(
                     .limit(1)
                 )
             ).scalar_one_or_none()
+            if resume is not None:
+                selected_resume_id = resume.id
 
-    return build_snapshot_from_inputs(context, profile=profile, resume=resume)
+        if context.job_id:
+            try:
+                job_uuid = UUID(context.job_id)
+                selected_job = await session.get(Job, job_uuid)
+                if selected_job is not None:
+                    job_title_override = f"{selected_job.title} at {selected_job.company}"
+                    job_description_override = "\n".join(
+                        part
+                        for part in (
+                            selected_job.description,
+                            f"Required skills: {', '.join(selected_job.required_skills or [])}"
+                            if selected_job.required_skills
+                            else "",
+                            f"Preferred skills: {', '.join(selected_job.preferred_skills or [])}"
+                            if selected_job.preferred_skills
+                            else "",
+                        )
+                        if part
+                    )
+            except ValueError:
+                pass
+
+        # Learning roadmap (strictly user-scoped)
+        roadmap = (
+            await session.execute(
+                select(Roadmap)
+                .where(Roadmap.user_id == user_id)
+                .order_by(Roadmap.updated_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if roadmap is not None:
+            roadmap_summary = f"{roadmap.target_role}: {roadmap.summary}".strip()
+            for stage in (roadmap.items or [])[:6]:
+                if not isinstance(stage, dict):
+                    continue
+                tasks = stage.get("tasks") or []
+                done = sum(1 for t in tasks if isinstance(t, dict) and t.get("completed"))
+                roadmap_stages.append(
+                    f"{stage.get('title', 'Stage')} ({stage.get('duration', '')}): {done}/{len(tasks)} done"
+                )
+
+        # Job recommendations / matches (strictly user-scoped)
+        match_rows = (
+            await session.execute(
+                select(JobMatchResult, Job)
+                .join(Job, Job.id == JobMatchResult.job_id)
+                .where(JobMatchResult.user_id == user_id)
+                .order_by(JobMatchResult.match_score.desc())
+                .limit(5)
+            )
+        ).all()
+        for match, job in match_rows:
+            recommended_jobs.append(
+                {
+                    "id": str(job.id),
+                    "title": job.title,
+                    "company": job.company,
+                    "work_mode": job.work_mode,
+                    "match_score": match.match_score,
+                    "matched_skills": list(match.matched_skills or [])[:5],
+                    "missing_skills": list(match.missing_skills or [])[:5],
+                }
+            )
+
+        # Saved jobs (strictly user-scoped)
+        saved_rows = (
+            await session.execute(
+                select(SavedJob, Job)
+                .join(Job, Job.id == SavedJob.job_id)
+                .where(SavedJob.user_id == user_id)
+                .order_by(SavedJob.created_at.desc())
+                .limit(5)
+            )
+        ).all()
+        for saved, job in saved_rows:
+            saved_jobs.append(
+                {
+                    "id": str(job.id),
+                    "title": job.title,
+                    "company": job.company,
+                    "notes": saved.notes,
+                }
+            )
+
+        # Applications (strictly user-scoped)
+        app_rows = (
+            await session.execute(
+                select(Application, Job)
+                .join(Job, Job.id == Application.job_id)
+                .where(Application.user_id == user_id)
+                .order_by(Application.updated_at.desc())
+                .limit(8)
+            )
+        ).all()
+        for app_item, job in app_rows:
+            applications.append(
+                {
+                    "id": str(app_item.id),
+                    "job_id": str(job.id),
+                    "title": job.title,
+                    "company": job.company,
+                    "status": app_item.status,
+                    "interview_date": (
+                        app_item.interview_date.date().isoformat()
+                        if app_item.interview_date
+                        else None
+                    ),
+                }
+            )
+
+    snapshot = build_snapshot_from_inputs(
+        context,
+        profile=profile,
+        resume=resume,
+        job_title_override=job_title_override,
+        job_description_override=job_description_override,
+    )
+    snapshot.roadmap_summary = roadmap_summary
+    snapshot.roadmap_stages = roadmap_stages
+    snapshot.recommended_jobs = recommended_jobs
+    snapshot.saved_jobs = saved_jobs
+    snapshot.applications = applications
+
+    if use_rag and query.strip() and settings is not None:
+        try:
+            rag_result = await retrieve_career_context(
+                session,
+                user_id=user_id,
+                query=query,
+                settings=settings,
+                active_resume_id=selected_resume_id,
+                job_title=snapshot.job_title,
+                job_description=snapshot.job_description,
+                resume_text_override=snapshot.resume_text if session is None else "",
+            )
+            snapshot.rag_chunks = rag_result.chunks
+            snapshot.rag_backend = rag_result.backend
+            snapshot.rag_embedding_provider = rag_result.embedding_provider
+            snapshot.rag_embedding_model = rag_result.embedding_model
+            snapshot.rag_indexed_chunks = rag_result.indexed_chunks
+        except Exception:  # noqa: BLE001 - RAG failure should degrade gracefully
+            logger.exception("RAG retrieval failed; continuing with structured career snapshot")
+
+    return snapshot
 
 
 def _format_context_block(snapshot: AssistantSnapshot) -> str:
@@ -422,8 +637,50 @@ def _format_context_block(snapshot: AssistantSnapshot) -> str:
             f"quantified_details={snapshot.quantified_count}"
         )
         if snapshot.project_snippets:
-            lines.append("Extracted project/experience lines:\n- " + "\n- ".join(snapshot.project_snippets))
-        lines.append(f"Resume text excerpt:\n{snapshot.resume_text[:4500]}")
+            lines.append(
+                "Extracted project/experience lines:\n- " + "\n- ".join(snapshot.project_snippets)
+            )
+        lines.append(f"Resume text excerpt:\n{snapshot.resume_text[:4000]}")
+
+    if snapshot.skill_gap_readiness is not None:
+        lines.append(
+            f"Skill gap readiness for {snapshot.target_role}: {snapshot.skill_gap_readiness}%"
+            + (
+                f" | Priority gaps: {', '.join(snapshot.skill_gap_missing)}"
+                if snapshot.skill_gap_missing
+                else ""
+            )
+        )
+
+    if snapshot.roadmap_summary:
+        lines.append(f"Active learning roadmap: {snapshot.roadmap_summary}")
+        if snapshot.roadmap_stages:
+            lines.append("Roadmap stages: " + " ; ".join(snapshot.roadmap_stages))
+
+    if snapshot.recommended_jobs:
+        lines.append(
+            "Top job recommendations:\n- "
+            + "\n- ".join(
+                f"{j['title']} @ {j['company']} ({j['match_score']}% match, missing: {', '.join(j['missing_skills']) or 'none'})"
+                for j in snapshot.recommended_jobs
+            )
+        )
+
+    if snapshot.saved_jobs:
+        lines.append(
+            "Saved jobs:\n- "
+            + "\n- ".join(f"{j['title']} @ {j['company']}" for j in snapshot.saved_jobs)
+        )
+
+    if snapshot.applications:
+        lines.append(
+            "Application progress:\n- "
+            + "\n- ".join(
+                f"{a['title']} @ {a['company']} [{a['status']}]"
+                + (f" (interview: {a['interview_date']})" if a.get("interview_date") else "")
+                for a in snapshot.applications
+            )
+        )
 
     if snapshot.job_title or snapshot.job_description:
         if snapshot.job_title:
@@ -433,9 +690,17 @@ def _format_context_block(snapshot: AssistantSnapshot) -> str:
     if snapshot.jd_matched_skills:
         lines.append(f"Matched target skills: {', '.join(snapshot.jd_matched_skills)}")
     if snapshot.jd_missing_skills:
-        lines.append(f"Missing target skills (not in resume or profile): {', '.join(snapshot.jd_missing_skills)}")
+        lines.append(
+            f"Missing target skills (not in resume or profile): {', '.join(snapshot.jd_missing_skills)}"
+        )
     if snapshot.jd_missing_evidence:
-        lines.append(f"Skills needing stronger project/work evidence: {', '.join(snapshot.jd_missing_evidence)}")
+        lines.append(
+            f"Skills needing stronger project/work evidence: {', '.join(snapshot.jd_missing_evidence)}"
+        )
+
+    if snapshot.rag_chunks:
+        lines.append("\nRetrieved RAG Sources (cite as [S1], [S2], ...):")
+        lines.append(format_rag_context(snapshot.rag_chunks))
 
     return "\n".join(lines) if lines else "No profile or resume context provided yet."
 
@@ -448,12 +713,23 @@ def _postprocess_reply(text: str) -> str:
     return cleaned.strip()
 
 
+def _citation_footer(chunks: list[RetrievedChunk]) -> str:
+    if not chunks:
+        return ""
+    refs = [f"[{c.ref}] {c.source_label}" for c in chunks[:4]]
+    return "\n\n## Sources Referenced\n" + "\n".join(f"- {r}" for r in refs)
+
+
 def _build_ats_breakdown_bullets(snapshot: AssistantSnapshot) -> list[str]:
     bullets: list[str] = []
     if snapshot.resume_text:
         bullets.append(
             f"Structure: {len(snapshot.present_sections)}/6 standard sections found"
-            + (f" (missing: {', '.join(snapshot.missing_sections[:3])})." if snapshot.missing_sections else ".")
+            + (
+                f" (missing: {', '.join(snapshot.missing_sections[:3])})."
+                if snapshot.missing_sections
+                else "."
+            )
         )
         bullets.append(
             f"Keyword coverage: {len(snapshot.detected_skills)} recognized technical/domain skills detected"
@@ -468,7 +744,11 @@ def _build_ats_breakdown_bullets(snapshot: AssistantSnapshot) -> list[str]:
             contact_missing.append("GitHub/LinkedIn/portfolio link")
         bullets.append(
             "Contact and links: "
-            + ("all key contact fields and profile links detected." if not contact_missing else f"missing {', '.join(contact_missing)}.")
+            + (
+                "all key contact fields and profile links detected."
+                if not contact_missing
+                else f"missing {', '.join(contact_missing)}."
+            )
         )
         bullets.append(
             f"Writing evidence: {snapshot.action_verb_count} action verbs and {snapshot.quantified_count} quantified details across {snapshot.word_count} words."
@@ -478,7 +758,9 @@ def _build_ats_breakdown_bullets(snapshot: AssistantSnapshot) -> list[str]:
             f"Recorded ATS score: {snapshot.ats_score}/100. Upload or select a parsed resume to inspect exact section and keyword details."
         )
     else:
-        bullets.append("No parsed resume text is attached yet; upload a resume in Resume Analyzer for a section-by-section breakdown.")
+        bullets.append(
+            "No parsed resume text is attached yet; upload a resume in Resume Analyzer for a section-by-section breakdown."
+        )
     return bullets
 
 
@@ -506,7 +788,9 @@ def _guided_resume_review(snapshot: AssistantSnapshot) -> str:
     ]
 
     if snapshot.jd_matched_skills:
-        lines.append(f"- Already demonstrated for {role}: {', '.join(snapshot.jd_matched_skills[:8])}.")
+        lines.append(
+            f"- Already demonstrated for {role}: {', '.join(snapshot.jd_matched_skills[:8])}."
+        )
     elif snapshot.detected_skills:
         lines.append(f"- Verified skills in your resume: {', '.join(snapshot.detected_skills[:8])}.")
     elif snapshot.profile_skills:
@@ -543,11 +827,11 @@ def _guided_resume_review(snapshot: AssistantSnapshot) -> str:
         sample = snapshot.project_snippets[0][:120].rstrip(".")
         if snapshot.experience_level == "fresher":
             lines.append(
-                f"- Expand your existing entry (\"{sample}...\") by stating your exact technical contribution, tools used, and observed outcome without inventing metrics."
+                f'- Expand your existing entry ("{sample}...") by stating your exact technical contribution, tools used, and observed outcome without inventing metrics.'
             )
         else:
             lines.append(
-                f"- Strengthen your existing bullet (\"{sample}...\") by clarifying system scope, your direct ownership, and verified results."
+                f'- Strengthen your existing bullet ("{sample}...") by clarifying system scope, your direct ownership, and verified results.'
             )
     elif snapshot.experience_level == "fresher":
         lines.append(
@@ -574,7 +858,7 @@ def _guided_resume_review(snapshot: AssistantSnapshot) -> str:
             "- Where accurate data exists (such as dataset size, test count, or user count), include factual numbers instead of vague descriptions."
         )
 
-    return _postprocess_reply("\n".join(lines))
+    return _postprocess_reply("\n".join(lines) + _citation_footer(snapshot.rag_chunks))
 
 
 def _guided_table_reply(message: str, snap: AssistantSnapshot) -> str:
@@ -586,9 +870,7 @@ def _guided_table_reply(message: str, snap: AssistantSnapshot) -> str:
     ):
         score_text = f"{snap.ats_score}/100" if snap.ats_score is not None else "Not scored"
         sections_val = (
-            f"{len(snap.present_sections)}/6 present"
-            if snap.resume_text
-            else "Not parsed"
+            f"{len(snap.present_sections)}/6 present" if snap.resume_text else "Not parsed"
         )
         missing_sec = ", ".join(snap.missing_sections[:3]) if snap.missing_sections else "None"
         skills_val = f"{len(snap.detected_skills)} detected"
@@ -612,7 +894,12 @@ def _guided_table_reply(message: str, snap: AssistantSnapshot) -> str:
         return _postprocess_reply("\n".join(lines))
 
     if re.search(r"(plan|schedule|week|roadmap|prep|interview)", text):
-        focus_skills = snap.jd_missing_skills[:3] or snap.jd_missing_evidence[:3] or ["Core role skills"]
+        focus_skills = (
+            snap.jd_missing_skills[:3]
+            or snap.skill_gap_missing[:3]
+            or snap.jd_missing_evidence[:3]
+            or ["Core role skills"]
+        )
         primary_skill = focus_skills[0]
         secondary_skill = focus_skills[1] if len(focus_skills) > 1 else "Testing & documentation"
         project_focus = (
@@ -620,7 +907,11 @@ def _guided_table_reply(message: str, snap: AssistantSnapshot) -> str:
             if snap.project_snippets
             else f"Build one focused project demonstrating {primary_skill}"
         )
-        stage_label = "Academic / Personal Projects" if snap.experience_level == "fresher" else "Role Ownership & Impact"
+        stage_label = (
+            "Academic / Personal Projects"
+            if snap.experience_level == "fresher"
+            else "Role Ownership & Impact"
+        )
         lines = [
             f"## Action Plan for {role}",
             "",
@@ -633,7 +924,6 @@ def _guided_table_reply(message: str, snap: AssistantSnapshot) -> str:
         ]
         return _postprocess_reply("\n".join(lines))
 
-    # Default grounded resume / skill comparison table
     rows: list[str] = []
     for skill in snap.jd_matched_skills[:5]:
         status = (
@@ -676,6 +966,50 @@ def _guided_table_reply(message: str, snap: AssistantSnapshot) -> str:
     return _postprocess_reply("\n".join(lines))
 
 
+_CONCEPT_EXPLANATIONS: dict[str, tuple[str, list[str]]] = {
+    "rag": (
+        "Retrieval-Augmented Generation (RAG)",
+        [
+            "Chunks and embeds domain documents into vectors so relevant passages can be retrieved at query time.",
+            "Constructs a grounded prompt from the top-K retrieved chunks instead of relying purely on LLM memory.",
+            "Reduces hallucinations and enables verifiable source citations (like `[S1]`, `[S2]`).",
+        ],
+    ),
+    "rest": (
+        "REST APIs",
+        [
+            "Resource-oriented HTTP APIs using standard methods (`GET`, `POST`, `PATCH`, `DELETE`) and status codes.",
+            "Stateless requests carry authentication (e.g., Bearer JWT) and JSON payloads validated by schemas.",
+            "Idempotency matters for safe retries on `GET`, `PUT`, and `DELETE` operations.",
+        ],
+    ),
+    "sql": (
+        "SQL & Indexing",
+        [
+            "Relational databases enforce integrity with foreign keys, constraints, and ACID transactions.",
+            "B-tree indexes speed up equality/range lookups on filtered columns like `user_id` or `created_at`.",
+            "Vector indexes (e.g., HNSW in pgvector) accelerate approximate nearest-neighbor cosine similarity search.",
+        ],
+    ),
+    "docker": (
+        "Docker & Containers",
+        [
+            "Packages an app and its dependencies into a reproducible image that runs consistently across environments.",
+            "Uses layered builds to cache dependency installs and keep runtime images compact.",
+            "Works cleanly with environment variables for secrets instead of baking credentials into images.",
+        ],
+    ),
+    "jwt": (
+        "JWT Authentication",
+        [
+            "Signed bearer token containing claims (`sub`, `exp`, `iss`, `aud`) verified on every protected request.",
+            "Prevents tampering via HMAC (`HS256`) or asymmetric signatures (`RS256`).",
+            "Always enforce ownership checks (`resource.user_id == token.sub`) to prevent cross-user data exposure.",
+        ],
+    ),
+}
+
+
 def _guided_reply(
     message: str,
     context: AssistantContext,
@@ -688,70 +1022,153 @@ def _guided_reply(
         ", ".join((snap.detected_skills or snap.profile_skills)[:6])
         or "your current skills"
     )
+    footer = _citation_footer(snap.rag_chunks)
 
     if re.search(r"\b(table|tabular|columns?|matrix|grid)\b", text):
         return _guided_table_reply(message, snap)
 
-    if re.search(r"\b(hi|hello|hey|start|help)\b", text) and len(text.split()) <= 6:
+    if re.search(r"\b(hi|hello|hey|start|help)\b", text) and len(text.split()) <= 4 and not re.search(
+        r"(resume|ats|score|skill|gap|job|apply|project|interview|schedule|study|roadmap|explain|compare)",
+        text,
+    ):
         return _postprocess_reply(
             f"## Career Compass\n"
             f"- Current focus: {role} ({snap.experience_level} level).\n"
-            + (f"- Latest resume ATS score: {snap.ats_score}/100.\n" if snap.ats_score is not None else "")
-            + "- Ask me to explain your ATS score, review your projects against a job description, prioritize missing skills, or prepare for interviews."
+            + (
+                f"- Latest resume ATS score: {snap.ats_score}/100.\n"
+                if snap.ats_score is not None
+                else ""
+            )
+            + "- Ask me to explain your ATS score, review your resume against a job, identify missing skills, recommend jobs, suggest projects, prepare interview questions, explain technical concepts, or plan a study schedule."
+            + footer
         )
 
+    # Explain technical concepts
+    if re.search(r"\b(explain|what is|how does|concept)\b", text):
+        for key, (title, bullets) in _CONCEPT_EXPLANATIONS.items():
+            if key in text:
+                return _postprocess_reply(
+                    f"## {title}\n"
+                    + "\n".join(f"- {b}" for b in bullets)
+                    + f"\n- Practice tip: connect {title} directly to a small feature in your {role} portfolio project."
+                    + footer
+                )
+
+    # Project suggestions
+    if re.search(r"\b(suggest.*project|project ideas?|portfolio project|what should i build)\b", text):
+        gap_skills = snap.jd_missing_skills[:2] or snap.skill_gap_missing[:2] or ["testing", "deployment"]
+        lines = [
+            f"## Recommended Portfolio Projects for {role}",
+            f"- Skill-bridge build: create a focused project combining your existing skills ({skills}) with {gap_skills[0]} so you can show concrete proof rather than only listing keywords.",
+            f"- End-to-end engineering app: build an API-backed dashboard featuring authentication, validation, automated tests, and documentation covering {gap_skills[-1]}.",
+            "- Resume tip: document what you built, your architecture decisions, and real test/dataset details without fabricating metrics.",
+        ]
+        return _postprocess_reply("\n".join(lines) + footer)
+
+    # Resume / ATS / JD review
     if re.search(r"(resume|cv|ats|score|project|bullet|job description|jd|tailor|review)", text):
         return _guided_resume_review(snap)
 
-    if re.search(r"(skill|learn|gap|course|study|roadmap)", text):
+    # Study schedule / roadmap
+    if re.search(r"(schedule|study plan|roadmap|week)", text):
+        missing = snap.jd_missing_skills[:3] or snap.skill_gap_missing[:3] or ["core role skills"]
+        lines = [
+            f"## Study Schedule for {role}",
+            f"- Week 1: strengthen fundamentals and review your existing projects touching {skills}.",
+            f"- Week 2: focus on {missing[0]} with hands-on exercises and a small working demo.",
+            f"- Week 3: add depth around {missing[1] if len(missing) > 1 else 'automated testing and documentation'}.",
+            "- Week 4: tailor your resume, submit targeted applications, and rehearse technical walkthroughs.",
+        ]
+        if snap.roadmap_stages:
+            lines.append(f"- Active roadmap progress: {'; '.join(snap.roadmap_stages[:3])}.")
+        return _postprocess_reply("\n".join(lines) + footer)
+
+    # Missing skills
+    if re.search(r"(skill|learn|gap|course|study|missing)", text):
+        combined_missing = snap.jd_missing_skills or snap.skill_gap_missing
         gap_line = (
-            f"- Highest-priority missing skills for {role}: {', '.join(snap.jd_missing_skills[:5])}."
-            if snap.jd_missing_skills
+            f"- Highest-priority missing skills for {role}: {', '.join(combined_missing[:6])}."
+            if combined_missing
             else f"- Core skills you already cover for {role}: {skills}."
+        )
+        readiness_line = (
+            f"- Current role readiness score: {snap.skill_gap_readiness}%."
+            if snap.skill_gap_readiness is not None
+            else ""
         )
         evidence_line = (
             f"- Skills needing stronger project proof: {', '.join(snap.jd_missing_evidence[:5])}."
             if snap.jd_missing_evidence
             else "- Connect each target skill to one small project with tests and documentation."
         )
-        return _postprocess_reply(
-            f"## Skill Plan for {role}\n"
-            f"{gap_line}\n"
-            f"{evidence_line}\n"
-            f"- Focus on one missing skill at a time and apply it in a concrete project on your resume."
+        lines = [f"## Skill Plan for {role}"]
+        if readiness_line:
+            lines.append(readiness_line)
+        lines.extend(
+            [
+                gap_line,
+                evidence_line,
+                "- Focus on one missing skill at a time and apply it in a concrete project on your resume.",
+            ]
         )
+        return _postprocess_reply("\n".join(lines) + footer)
 
-    if re.search(r"(job|apply|search|hiring|internship|opening)", text):
-        focus = (
-            "internships, graduate programs, and entry-level roles"
-            if snap.experience_level == "fresher"
-            else f"{snap.experience_level}-level {role} openings"
+    # Jobs & application recommendations
+    if re.search(r"(job|apply|search|hiring|internship|opening|application|saved)", text):
+        lines = [f"## Job Search & Application Guidance for {role}"]
+        if snap.recommended_jobs:
+            lines.append("- Top matched roles from your database:")
+            for job in snap.recommended_jobs[:3]:
+                lines.append(
+                    f"  - {job['title']} at {job['company']} ({job['match_score']}% match; missing: {', '.join(job['missing_skills']) or 'none'})"
+                )
+        else:
+            focus = (
+                "internships, graduate programs, and entry-level roles"
+                if snap.experience_level == "fresher"
+                else f"{snap.experience_level}-level {role} openings"
+            )
+            lines.append(f"- Target {focus} that align with your verified skills ({skills}).")
+        if snap.saved_jobs:
+            lines.append(
+                f"- Saved jobs ready to review: {', '.join(j['title'] + ' @ ' + j['company'] for j in snap.saved_jobs[:3])}."
+            )
+        if snap.applications:
+            lines.append(
+                f"- Tracked applications: {', '.join(a['title'] + ' (' + a['status'] + ')' for a in snap.applications[:4])}."
+            )
+        lines.append(
+            "- Tailor your summary and project order to mirror each job description without adding unverified claims."
         )
-        return _postprocess_reply(
-            f"## Job Search Plan for {role}\n"
-            f"- Target {focus} that align with your verified skills ({skills}).\n"
-            "- Tailor your summary and project order to mirror the job description without adding unverified claims.\n"
-            "- Track applications, interview dates, and follow-up notes in Job Finder & Tracker."
-        )
+        return _postprocess_reply("\n".join(lines) + footer)
 
-    if re.search(r"(interview|star|behavioral|technical round)", text):
+    # Interview questions
+    if re.search(r"(interview|star|behavioral|technical round|question)", text):
         project_tip = (
-            f"- Prepare a 3-minute walkthrough of your work ({snap.project_snippets[0][:90]}...)."
+            f"- Project deep-dive: walk through your work ({snap.project_snippets[0][:90]}...) covering trade-offs and debugging."
             if snap.project_snippets
-            else f"- Prepare 2 project deep-dives demonstrating {skills}."
+            else f"- Project deep-dive: prepare 2 walkthroughs demonstrating {skills}."
         )
+        primary_skill = (snap.detected_skills or snap.profile_skills or ["your core stack"])[0]
         return _postprocess_reply(
             f"## Interview preparation for {role}\n"
-            f"- Build concise STAR examples covering problem-solving, collaboration, setbacks, and learning.\n"
-            f"{project_tip}\n"
-            "- Practice explaining design choices, trade-offs, and debugging steps clearly out loud."
+            f"- Technical question: explain a tricky bug or bottleneck you solved using {primary_skill} and how you verified the fix.\n"
+            f"- Design question: how would you structure an API/frontend feature for reliability, validation, and testing?\n"
+            f"- Behavioral STAR prompt: describe a tight deadline or disagreement, your specific action, and the factual outcome.\n"
+            f"{project_tip}"
+            + footer
         )
 
-    return _guided_resume_review(snap) if snap.resume_text or snap.ats_score is not None else _postprocess_reply(
-        f"## Next Steps for {role}\n"
-        f"- Verified base skills: {skills}.\n"
-        "- Upload your resume in Resume Analyzer and paste a target job description for an evidence-based review.\n"
-        "- Use Skill Gaps and Job Matches to prioritize missing skills and track applications."
+    return (
+        _guided_resume_review(snap)
+        if snap.resume_text or snap.ats_score is not None
+        else _postprocess_reply(
+            f"## Next Steps for {role}\n"
+            f"- Verified base skills: {skills}.\n"
+            "- Upload your resume in Resume Analyzer and select or paste a target job description for an evidence-based review.\n"
+            "- Use Skill Gaps and Job Matches to prioritize missing skills and track applications."
+            + footer
+        )
     )
 
 
@@ -763,7 +1180,8 @@ def _build_messages(
     messages.append(
         {
             "role": "system",
-            "content": "Grounded candidate and job context:\n" + _format_context_block(snapshot),
+            "content": "Grounded candidate, career, and RAG context:\n"
+            + _format_context_block(snapshot),
         }
     )
     for item in request.history[-10:]:
@@ -776,25 +1194,26 @@ async def _llm_reply(
     request: AssistantChatRequest,
     settings: Settings,
     snapshot: AssistantSnapshot,
-) -> str | None:
+) -> tuple[str | None, str | None, TokenUsage | None]:
     if not settings.groq_api_key:
-        return None
+        return None, None, None
 
     messages = _build_messages(request, snapshot)
     groq = GroqService(settings, client_factory=httpx.AsyncClient)
 
     try:
-        raw = await groq.chat_completion(
+        result = await groq.chat_completion_with_usage(
             messages,
+            model=request.model,
             temperature=0.25,
-            max_tokens=850,
+            max_tokens=900,
             timeout=30.0,
         )
-        return _postprocess_reply(raw)
-    except (GroqServiceError, Exception):  # noqa: BLE001 - never break chat because a provider is down
+        return _postprocess_reply(result.content), result.model, result.usage
+    except (GroqServiceError, Exception):  # noqa: BLE001
         logger.exception("LLM assistant call failed; falling back to guided mode")
 
-    return None
+    return None, None, None
 
 
 async def get_assistant_reply(
@@ -802,9 +1221,9 @@ async def get_assistant_reply(
     settings: Settings,
     *,
     snapshot: AssistantSnapshot | None = None,
-) -> dict:
+) -> dict[str, Any]:
     resolved = snapshot or build_snapshot_from_inputs(request.context)
-    reply = await _llm_reply(request, settings, resolved)
+    reply, model, usage = await _llm_reply(request, settings, resolved)
     mode = "ai" if reply else "guided"
     if not reply:
         reply = _guided_reply(request.message, request.context, resolved)
@@ -813,12 +1232,16 @@ async def get_assistant_reply(
     return {
         "reply": reply,
         "mode": mode,
+        "model": model,
+        "usage": usage.to_dict() if usage is not None else None,
+        "sources": [c.to_source_dict() for c in resolved.rag_chunks],
+        "rag_backend": resolved.rag_backend,
         "suggested_prompts": SUGGESTED_PROMPTS,
         "disclaimer": DISCLAIMER,
     }
 
 
-def _format_sse(event: str, payload: dict) -> str:
+def _format_sse(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
@@ -837,69 +1260,98 @@ async def stream_assistant_reply(
     settings: Settings,
     *,
     snapshot: AssistantSnapshot | None = None,
+    conversation_id: str | None = None,
+    conversation_title: str | None = None,
+    on_complete: Any | None = None,
 ) -> AsyncIterator[str]:
     """Yield SSE events (`meta`, `delta`, `done`) for the career assistant."""
     resolved = snapshot or build_snapshot_from_inputs(request.context)
+    sources_payload = [c.to_source_dict() for c in resolved.rag_chunks]
+    common_meta: dict[str, Any] = {
+        "suggested_prompts": SUGGESTED_PROMPTS,
+        "disclaimer": DISCLAIMER,
+        "sources": sources_payload,
+        "rag_backend": resolved.rag_backend,
+        "conversation_id": conversation_id,
+        "conversation_title": conversation_title,
+    }
+
     if settings.groq_api_key:
         messages = _build_messages(request, resolved)
         groq = GroqService(settings, client_factory=httpx.AsyncClient)
         emitted_any = False
         chunks: list[str] = []
+        stream_model: str | None = request.model or settings.groq_model
+        stream_usage: TokenUsage | None = None
         try:
-            async for delta in groq.stream_chat_completion(
+            async for event in groq.stream_chat_completion_events(
                 messages,
+                model=request.model,
                 temperature=0.25,
-                max_tokens=850,
+                max_tokens=900,
                 timeout=60.0,
             ):
-                if not emitted_any:
-                    emitted_any = True
-                    yield _format_sse(
-                        "meta",
-                        {
-                            "mode": "ai",
-                            "suggested_prompts": SUGGESTED_PROMPTS,
-                            "disclaimer": DISCLAIMER,
-                        },
-                    )
-                chunks.append(delta)
-                yield _format_sse("delta", {"delta": delta})
-        except Exception:  # noqa: BLE001 - fall back to guided mode if upstream fails
+                if event.model:
+                    stream_model = event.model
+                if event.usage is not None:
+                    stream_usage = event.usage
+                if event.delta:
+                    if not emitted_any:
+                        emitted_any = True
+                        yield _format_sse(
+                            "meta",
+                            {**common_meta, "mode": "ai", "model": stream_model},
+                        )
+                    chunks.append(event.delta)
+                    yield _format_sse("delta", {"delta": event.delta})
+        except Exception:  # noqa: BLE001
             logger.exception("Streaming LLM assistant call failed; falling back to guided mode")
 
         if emitted_any:
             full_reply = _postprocess_reply("".join(chunks))
+            usage_dict = stream_usage.to_dict() if stream_usage is not None else None
             metrics.record_assistant_reply("ai")
+            if on_complete is not None:
+                await on_complete(
+                    reply=full_reply,
+                    mode="ai",
+                    model=stream_model,
+                    sources=sources_payload,
+                    usage=stream_usage,
+                )
             yield _format_sse(
                 "done",
                 {
+                    **common_meta,
                     "reply": full_reply,
                     "mode": "ai",
-                    "suggested_prompts": SUGGESTED_PROMPTS,
-                    "disclaimer": DISCLAIMER,
+                    "model": stream_model,
+                    "usage": usage_dict,
                 },
             )
             return
 
     guided = _guided_reply(request.message, request.context, resolved)
     metrics.record_assistant_reply("guided")
-    yield _format_sse(
-        "meta",
-        {
-            "mode": "guided",
-            "suggested_prompts": SUGGESTED_PROMPTS,
-            "disclaimer": DISCLAIMER,
-        },
-    )
+    yield _format_sse("meta", {**common_meta, "mode": "guided", "model": None})
     for chunk in _chunk_text(guided):
         yield _format_sse("delta", {"delta": chunk})
         await asyncio.sleep(0)
+    if on_complete is not None:
+        await on_complete(
+            reply=guided,
+            mode="guided",
+            model=None,
+            sources=sources_payload,
+            usage=None,
+        )
     yield _format_sse(
         "done",
         {
+            **common_meta,
             "reply": guided,
             "mode": "guided",
-            "suggested_prompts": SUGGESTED_PROMPTS,
-            "disclaimer": DISCLAIMER,
+            "model": None,
+            "usage": None,
         },
     )

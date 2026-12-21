@@ -268,9 +268,31 @@ export interface SkillGapResponse {
   next_steps: string[];
 }
 
+export interface TokenUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export interface SourceReference {
+  ref: string;
+  source_type: string;
+  source_id?: string;
+  source_label: string;
+  snippet: string;
+  score: number;
+  metadata?: Record<string, unknown>;
+}
+
 export interface ChatMessage {
+  id?: string;
   role: "user" | "assistant";
   content: string;
+  mode?: "ai" | "guided" | null;
+  model?: string | null;
+  sources?: SourceReference[];
+  usage?: TokenUsage | null;
+  created_at?: string;
 }
 
 export interface AssistantContext {
@@ -278,6 +300,7 @@ export interface AssistantContext {
   skills?: string[];
   recent_resume_score?: number | null;
   resume_id?: string | null;
+  job_id?: string | null;
   job_title?: string | null;
   job_description?: string | null;
 }
@@ -286,6 +309,9 @@ export interface AssistantChatRequest {
   message: string;
   history: ChatMessage[];
   context: AssistantContext;
+  conversation_id?: string | null;
+  use_rag?: boolean;
+  model?: string | null;
 }
 
 export interface AssistantChatResponse {
@@ -293,6 +319,105 @@ export interface AssistantChatResponse {
   mode: "ai" | "guided";
   suggested_prompts: string[];
   disclaimer: string;
+  conversation_id?: string | null;
+  conversation_title?: string | null;
+  model?: string | null;
+  usage?: TokenUsage | null;
+  sources?: SourceReference[];
+  rag_backend?: string | null;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  message_count: number;
+  last_message_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationListResponse {
+  items: ConversationSummary[];
+  total: number;
+}
+
+export interface ConversationDetail {
+  id: string;
+  title: string;
+  context_metadata: Record<string, unknown>;
+  last_message_at: string;
+  created_at: string;
+  updated_at: string;
+  messages: ChatMessage[];
+}
+
+export type ResumeImproveAction =
+  | "rewrite"
+  | "grammar"
+  | "achievement"
+  | "keywords"
+  | "project";
+
+export type ResumeSectionType =
+  | "summary"
+  | "experience"
+  | "projects"
+  | "skills"
+  | "education"
+  | "other";
+
+export interface ResumeImproveRequest {
+  section_type: ResumeSectionType;
+  action: ResumeImproveAction;
+  content: string;
+  target_role?: string | null;
+  job_id?: string | null;
+  job_description?: string | null;
+  model?: string | null;
+}
+
+export interface ResumeImproveResponse {
+  section_type: ResumeSectionType;
+  action: ResumeImproveAction;
+  original_text: string;
+  improved_text: string;
+  changes_made: string[];
+  added_keywords: string[];
+  suggested_keywords: string[];
+  warnings: string[];
+  mode: "ai" | "guided";
+  model?: string | null;
+  usage?: TokenUsage | null;
+  disclaimer: string;
+}
+
+export interface RagStatusResponse {
+  backend: string;
+  pgvector_available: boolean;
+  embedding_provider: string;
+  embedding_model: string;
+  embedding_dimensions: number;
+  indexed_chunks: number;
+}
+
+export interface RagReindexResponse {
+  backend: string;
+  embedding_provider: string;
+  embedding_model: string;
+  indexed_chunks: number;
+}
+
+export interface ContextJobOption {
+  id: string;
+  title: string;
+  company: string;
+  source_tag: string;
+  match_score?: number | null;
+  application_status?: string | null;
+}
+
+export interface ContextJobsResponse {
+  items: ContextJobOption[];
 }
 
 export interface RoadmapTask {

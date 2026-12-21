@@ -687,6 +687,27 @@ recent resume scores ordered oldest to newest.
 
 ---
 
+## AI Career Assistant, RAG & Resume Improver (Week 4)
+
+All endpoints require a valid bearer token and strictly isolate data by `user_id`.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/assistant/chat` | Send a grounded chat message (auto-creates/appends conversation, runs RAG, tracks token usage). |
+| `POST` | `/assistant/chat/stream` | Stream a grounded chat reply over SSE (`meta`, `delta`, `done` events). |
+| `GET` | `/assistant/conversations` | List the authenticated user's conversations with message counts. |
+| `POST` | `/assistant/conversations` | Create a new conversation. |
+| `GET` | `/assistant/conversations/{id}` | Retrieve a conversation and its full message history (`404` if not owned). |
+| `PATCH` | `/assistant/conversations/{id}` | Rename a conversation owned by the user. |
+| `DELETE` | `/assistant/conversations/{id}` | Delete a conversation and cascade all messages. |
+| `POST` | `/assistant/resume-improve` | Improve a selected resume section (`rewrite`, `grammar`, `achievement`, `keywords`, `project`) without fabricating facts. |
+| `GET` | `/assistant/rag/status` | Report active vector store backend (`pgvector` or `json_sql`), embedding config, and indexed chunk count. |
+| `POST` | `/assistant/rag/reindex` | Rebuild the authenticated user's RAG vector index. |
+| `POST` | `/assistant/rag/search` | Run semantic RAG retrieval scoped to the authenticated user. |
+| `GET` | `/assistant/context-jobs` | Return saved, recommended, and tracked jobs for job comparison context. |
+
+---
+
 ## Typical client flow
 
 ```text

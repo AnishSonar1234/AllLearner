@@ -18,6 +18,9 @@ class MetricsRegistry:
         self._duration_ms_count: dict[tuple[str, str], int] = defaultdict(int)
         self._errors_total: int = 0
         self._assistant_total: dict[str, int] = defaultdict(int)
+        self._groq_tokens_prompt: int = 0
+        self._groq_tokens_completion: int = 0
+        self._groq_tokens_total: int = 0
 
     def reset(self) -> None:
         with self._lock:
@@ -27,6 +30,9 @@ class MetricsRegistry:
             self._duration_ms_count.clear()
             self._errors_total = 0
             self._assistant_total.clear()
+            self._groq_tokens_prompt = 0
+            self._groq_tokens_completion = 0
+            self._groq_tokens_total = 0
 
     def record_request(
         self, method: str, path: str, status_code: int, duration_ms: float
@@ -48,6 +54,14 @@ class MetricsRegistry:
         with self._lock:
             self._assistant_total[mode] += 1
 
+    def record_groq_usage(
+        self, prompt_tokens: int = 0, completion_tokens: int = 0, total_tokens: int = 0
+    ) -> None:
+        with self._lock:
+            self._groq_tokens_prompt += max(0, int(prompt_tokens))
+            self._groq_tokens_completion += max(0, int(completion_tokens))
+            self._groq_tokens_total += max(0, int(total_tokens))
+
     def snapshot(self) -> dict:
         with self._lock:
             total_requests = sum(self._requests_total.values())
@@ -67,6 +81,11 @@ class MetricsRegistry:
                 else 0.0,
                 "requests_by_status_class": dict(sorted(by_status.items())),
                 "assistant_replies": dict(sorted(self._assistant_total.items())),
+                "groq_tokens": {
+                    "prompt": self._groq_tokens_prompt,
+                    "completion": self._groq_tokens_completion,
+                    "total": self._groq_tokens_total,
+                },
             }
 
     def render_prometheus(self) -> str:
@@ -117,6 +136,15 @@ class MetricsRegistry:
             )
             for mode, count in sorted(self._assistant_total.items()):
                 lines.append(f'assistant_replies_total{{mode="{mode}"}} {count}')
+            lines.extend(
+                [
+                    "# HELP groq_tokens_total Total tokens reported by Groq API calls.",
+                    "# TYPE groq_tokens_total counter",
+                    f'groq_tokens_total{{kind="prompt"}} {self._groq_tokens_prompt}',
+                    f'groq_tokens_total{{kind="completion"}} {self._groq_tokens_completion}',
+                    f'groq_tokens_total{{kind="total"}} {self._groq_tokens_total}',
+                ]
+            )
 
         return "\n".join(lines) + "\n"
 

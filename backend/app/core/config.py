@@ -72,6 +72,19 @@ class Settings(BaseSettings):
     groq_timeout_seconds: float = 25.0
     groq_max_retries: int = 2
 
+    # Separately configurable RAG embeddings & vector store (Groq does not provide a vector DB)
+    embedding_provider: str = "auto"  # auto | openai | ollama | local
+    embedding_api_key: str | None = None
+    embedding_base_url: str | None = None
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 256
+    embedding_timeout_seconds: float = 20.0
+    vector_store_backend: str = "auto"  # auto | pgvector | json_sql
+    rag_top_k: int = 6
+    rag_chunk_size: int = 750
+    rag_chunk_overlap: int = 120
+    rag_min_score: float = 0.05
+
     # Provider-independent job feeds (approved public APIs; curated roles always available)
     live_jobs_feed_url: str | None = "https://remotive.com/api/remote-jobs"
     arbeitnow_feed_url: str | None = "https://www.arbeitnow.com/api/job-board-api"
@@ -91,6 +104,8 @@ class Settings(BaseSettings):
         "smtp_from",
         "database_url",
         "groq_api_key",
+        "embedding_api_key",
+        "embedding_base_url",
         "live_jobs_feed_url",
         "arbeitnow_feed_url",
         "external_jobs_feed_url",
@@ -170,6 +185,15 @@ class Settings(BaseSettings):
     @property
     def groq_configured(self) -> bool:
         return bool(self.groq_api_key)
+
+    @property
+    def embedding_external_configured(self) -> bool:
+        provider = self.embedding_provider.strip().lower()
+        if provider == "ollama":
+            return bool(self.embedding_base_url)
+        if provider in {"openai", "auto"}:
+            return bool(self.embedding_api_key)
+        return False
 
 
 @lru_cache

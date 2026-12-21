@@ -317,6 +317,94 @@ vi.mock("@/lib/career-api", () => {
         disclaimer: "Educational guidance.",
       };
     }),
+    fetchConversations: vi.fn(async () => ({
+      items: [
+        {
+          id: "conv-1",
+          title: "Backend Interview Prep",
+          message_count: 2,
+          last_message_at: now,
+          created_at: now,
+          updated_at: now,
+        },
+      ],
+      total: 1,
+    })),
+    createConversation: vi.fn(async (title = "New conversation") => ({
+      id: "conv-new",
+      title,
+      message_count: 0,
+      last_message_at: now,
+      created_at: now,
+      updated_at: now,
+    })),
+    fetchConversationDetail: vi.fn(async () => ({
+      id: "conv-1",
+      title: "Backend Interview Prep",
+      context_metadata: {},
+      last_message_at: now,
+      created_at: now,
+      updated_at: now,
+      messages: [
+        { id: "m1", role: "user", content: "Prepare interview questions" },
+        {
+          id: "m2",
+          role: "assistant",
+          content: "## Interview Prep\n- Explain REST API idempotency.",
+          mode: "guided",
+          sources: [
+            {
+              ref: "S1",
+              source_type: "resume",
+              source_label: "Resume: ada.pdf",
+              snippet: "Built React and TypeScript applications.",
+              score: 0.82,
+            },
+          ],
+        },
+      ],
+    })),
+    renameConversation: vi.fn(),
+    deleteConversation: vi.fn(async () => undefined),
+    improveResumeSection: vi.fn(async () => ({
+      section_type: "experience",
+      action: "achievement",
+      original_text: "worked on backend apis",
+      improved_text: "- Developed backend APIs — [add verified scope or outcome if available].",
+      changes_made: ["Replaced passive opening phrase with direct action verb."],
+      added_keywords: ["React"],
+      suggested_keywords: ["Kubernetes"],
+      warnings: ["Replace bracketed placeholders only with real outcomes."],
+      mode: "guided",
+      model: null,
+      usage: null,
+      disclaimer: "Edits preserve your real facts.",
+    })),
+    fetchRagStatus: vi.fn(async () => ({
+      backend: "json_sql",
+      pgvector_available: false,
+      embedding_provider: "local",
+      embedding_model: "hashed-ngram-v1-256",
+      embedding_dimensions: 256,
+      indexed_chunks: 4,
+    })),
+    reindexRag: vi.fn(async () => ({
+      backend: "json_sql",
+      embedding_provider: "local",
+      embedding_model: "hashed-ngram-v1-256",
+      indexed_chunks: 4,
+    })),
+    fetchContextJobs: vi.fn(async () => ({
+      items: [
+        {
+          id: "job-1",
+          title: "Junior Frontend Engineer",
+          company: "Northwind Labs",
+          source_tag: "Match",
+          match_score: 84,
+        },
+      ],
+    })),
     generateRoadmap: vi.fn(),
     fetchLatestRoadmap: vi.fn(async () => null),
     fetchRoadmaps: vi.fn(async () => ({ items: [], total: 0 })),
@@ -497,5 +585,35 @@ describe("Week 3 job finder and application tracker", () => {
     await user.click(screen.getByRole("button", { name: /details & ai match/i }));
     expect(await screen.findByText(/hybrid compatibility breakdown/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /run groq ai analysis/i })).toBeInTheDocument();
+  });
+});
+
+describe("Week 4 AI career assistant, RAG and resume improver", () => {
+  it("loads conversation history, displays RAG citations, and supports resume improvement", async () => {
+    persistSession();
+    const user = userEvent.setup();
+    await renderAt("/app/assistant");
+
+    // Conversation sidebar and RAG status badge
+    expect(await screen.findByText("Backend Interview Prep")).toBeInTheDocument();
+    expect(await screen.findByText(/4 RAG chunks indexed/i)).toBeInTheDocument();
+
+    // Open saved conversation and expand retrieved sources
+    await user.click(screen.getByText("Backend Interview Prep"));
+    expect(await screen.findByText(/Explain REST API idempotency/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /retrieved sources \(1\)/i }));
+    expect(await screen.findByText(/\[S1\] Resume: ada\.pdf/i)).toBeInTheDocument();
+
+    // Switch to Resume Improver tab and run improvement
+    await user.click(screen.getByRole("tab", { name: /resume improver/i }));
+    const editor = await screen.findByLabelText(/original section text/i);
+    await user.type(editor, "worked on backend apis with python");
+    await user.click(screen.getByRole("button", { name: /improve section/i }));
+
+    expect(
+      await screen.findByText(/Developed backend APIs/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Kubernetes")).toBeInTheDocument();
+    expect(screen.getByText(/anti-fabrication notes/i)).toBeInTheDocument();
   });
 });

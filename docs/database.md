@@ -26,6 +26,9 @@ erDiagram
   profiles ||--o{ saved_jobs : "user_id"
   profiles ||--o{ applications : "user_id"
   profiles ||--o{ job_match_results : "user_id"
+  profiles ||--o{ chat_conversations : "user_id"
+  chat_conversations ||--o{ chat_messages : "conversation_id"
+  profiles ||--o{ rag_document_chunks : "user_id"
   jobs ||--o{ saved_jobs : "job_id"
   jobs ||--o{ applications : "job_id"
   jobs ||--o{ job_match_results : "job_id"
@@ -292,6 +295,11 @@ is unset. Use the **direct** URL for schema changes, as Neon recommends.
   `profiles.id → users.id`.
 - `0003_product_depth` creates `resume_files` (FK → `resumes.id` `on delete cascade`)
   for original resume downloads and adds `calendar_events.reminder_minutes`.
+- `0004_jobs_matching_tracker` creates `jobs`, `saved_jobs`, `applications`, and
+  `job_match_results`.
+- `0005_ai_assistant_rag` creates `chat_conversations`, `chat_messages`, and
+  `rag_document_chunks`, and conditionally enables the `pgvector` extension,
+  adds `embedding vector(256)`, and creates an HNSW cosine index when supported.
 - `upgrade` splits each SQL file into single statements (asyncpg does not accept
   multi-statement prepared queries) and applies them in order.
 - `downgrade base` drops the tables, the `set_updated_at` function and the
