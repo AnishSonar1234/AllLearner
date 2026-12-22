@@ -165,34 +165,7 @@ flowchart TB
 > storage are configured independently so the pipeline never assumes Groq provides a
 > vector database.
 
-```mermaid
-flowchart LR
-  subgraph Sources["User-Scoped Career Sources (Neon PostgreSQL)"]
-    S1["Profile & Technical Skills"]
-    S2["Parsed Resume & ATS Analysis"]
-    S3["Skill Gap Analysis"]
-    S4["Learning Roadmap Stages"]
-    S5["Job Matches, Saved Jobs & Applications"]
-    S6["Ephemeral Pasted JD / Selected Job"]
-  end
-
-  Chunk["1. Boundary-Aware Chunking (overlap preserved)"]
-  Hash["2. SHA-256 Content Hash Diff (incremental sync)"]
-  Embed["3. Embedding Provider (auto / openai / ollama / local)"]
-  Store["4. VectorStore Upsert (pgvector HNSW or json_sql)"]
-  Query["5. User Query Embedding"]
-  Search["6. Top-K Cosine Similarity Search (WHERE user_id = :uid)"]
-  Prompt["7. Grounded Context Block ([S1], [S2], ...)"]
-  Gen["8. Groq Streaming / JSON Generation (or Guided Fallback)"]
-  Persist["9. Persist Reply, Sources & Token Usage in chat_messages"]
-
-  S1 & S2 & S3 & S4 & S5 --> Chunk
-  Chunk --> Hash --> Embed --> Store
-  S6 -.->|Scored in-memory only| Search
-  Query --> Search
-  Store --> Search
-  Search --> Prompt --> Gen --> Persist
-```
+![AI Career Compass RAG Pipeline](Gemini_Generated_Image_e8b15542256f8501.png)
 
 | Stage | Module | Behavior |
 | --- | --- | --- |
