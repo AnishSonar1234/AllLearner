@@ -46,11 +46,11 @@ fully navigable frontend.
 | Resume Analyzer | Working | PDF/DOCX/TXT/MD extraction, ATS scoring, sections, skills, suggestions, original file download. |
 | Job Finder & Matching | Working | Provider-independent job ingestion (curated, Remotive, Arbeitnow, optional Adzuna/feed), multi-filter search, hybrid scoring + optional Groq analysis. |
 | Saved Jobs & Application Tracker | Working | Bookmark roles, track pipeline status (`saved`, `applied`, `interviewing`, `selected`, `rejected`), notes, and interview dates in Neon. |
-| Skill Gap Analysis | Working | Role catalogue, readiness score, prioritised gaps, learning resources. |
+| Skill Gap Analysis (Week 5) | Working | Role & target-job gap detection classifying `strong`/`intermediate`/`beginner`/`missing` (never infers from resume keywords alone), user-confirmed `skill_assessments`, backend readiness score, and optional Groq AI analysis. |
 | AI Career Assistant (RAG) | Working | Full Neon career context, configurable embeddings, `pgvector` + JSON fallback vector store, `[S1]`/`[S2]` citations, SSE streaming, Groq token usage tracking. |
 | Conversation History | Working | Neon-backed conversations and messages with auto-title, history hydration, rename, cascade delete, and strict per-user ownership checks. |
 | Resume Improvement Assistant | Working | Section-level editing (`rewrite`, `grammar`, `achievement`, `keywords`, `project`) with Groq structured JSON and anti-fabrication guardrails. |
-| Learning Roadmap | Working | Generated stages/tasks; saved to DB when `DATABASE_URL` is set. |
+| Personalized Learning Planner & Roadmap (Week 5) | Working | Weekly modules, daily tasks, practical exercises, project milestones, verified `courses` catalog (`docs`/`course`/`youtube`/`tutorial`/`project`), dynamic gap & priority recalculation on topic completion, and versioned roadmap regeneration (plus legacy `/roadmaps`). |
 | Calendar | Working | Create, edit, complete, delete, configurable reminders, upcoming reminders banner, and `.ics` export. |
 | Progress Analytics | Working | Resume trend, roadmap completion, activity, skill mix, recommendations. |
 | Observability | Working | Request IDs, latency headers, global 500 error tracking, `/metrics` (Prometheus with `groq_tokens_total`), `/api/v1/health/metrics`. |
@@ -88,13 +88,14 @@ flowchart TB
       PlanSvc["Skill Gap, Roadmap, Calendar & Analytics"]
     end
 
-    subgraph AIServices["Week 4 AI & RAG Services"]
+    subgraph AIServices["Week 4–5 AI, RAG & Learning Planner Services"]
       AssistSvc["AI Career Assistant (JSON + SSE)"]
       ImproverSvc["Resume Improvement Assistant"]
       ConvSvc["Conversation Manager (Ownership Scoped)"]
       RagSvc["RAG Pipeline (Chunking, Sync & Grounding)"]
       EmbedSvc["Embedding Provider (OpenAI / Ollama / Local)"]
       VecStore["VectorStore Abstraction (pgvector / json_sql)"]
+      PlannerSvc["Week 5 Skill Gap Analyzer & Dynamic Learning Planner"]
       GroqSvc["Reusable GroqService (Streaming, JSON, Retries, Usage)"]
     end
 
@@ -102,9 +103,11 @@ flowchart TB
     Routers --> AssistSvc
     Routers --> ImproverSvc
     Routers --> ConvSvc
+    Routers --> PlannerSvc
     AssistSvc --> RagSvc
     AssistSvc --> GroqSvc
     ImproverSvc --> GroqSvc
+    PlannerSvc --> GroqSvc
     JobSvc --> GroqSvc
     RagSvc --> EmbedSvc
     RagSvc --> VecStore
@@ -115,6 +118,7 @@ flowchart TB
     DBJobs["jobs, saved_jobs, applications, job_match_results"]
     DBChat["chat_conversations, chat_messages (sources + token usage)"]
     DBVec["rag_document_chunks (embedding vector(256) + embedding_json fallback)"]
+    DBPlan["courses (verified), skill_assessments, learning_roadmaps, roadmap_modules, user_progress"]
   end
 
   subgraph External["External Services (Optional / Backend-Only)"]
@@ -129,6 +133,7 @@ flowchart TB
   JobSvc --> DBJobs
   ConvSvc --> DBChat
   VecStore --> DBVec
+  PlannerSvc --> DBPlan
   GroqSvc --> GroqAPI
   EmbedSvc -.->|Optional| EmbedAPI
   JobSvc -.->|Optional| JobAPIs
@@ -139,13 +144,18 @@ flowchart TB
 
 - **Strict per-user isolation**: there is no browser-to-database access. Every query in
   FastAPI filters by the verified JWT subject (`user_id == user.id`), and cross-user
-  access to resumes, conversations, applications, or RAG chunks returns `404`.
+  access to resumes, conversations, applications, roadmaps, assessments, or RAG chunks returns `404`.
 - **Reusable LLM gateway**: `GroqService` centralizes Groq calls across Job Matching,
-  AI Career Assistant, and Resume Improver with timeouts, `429` / `Retry-After` backoff,
-  structured JSON validation, streaming usage tracking, and deterministic fallbacks.
-- **No extra primary database**: `pgvector` runs inside Neon PostgreSQL when available,
-  and automatically falls back to `SqlAlchemyJsonVectorStore` (`embedding_json`) on the
-  exact same database (and on SQLite in tests).
+  AI Career Assistant, Resume Improver, and the Week 5 Skill Gap Analyzer / Learning Planner
+  with timeouts, `429` / `Retry-After` backoff, structured JSON validation, streaming usage
+  tracking, and deterministic fallbacks.
+- **Deterministic numerical & URL integrity**: readiness scores, skill gap scores, module
+  and roadmap progress percentages, priority recalculations, and verified course URLs are
+  always computed/resolved strictly by backend logic and `public.courses`—LLM-generated
+  scores and unverified course links are never trusted.
+- **No extra primary database**: `pgvector` runs inside Neon PostgreSQL when available
+  (verified enabled on live Neon), and automatically falls back to `SqlAlchemyJsonVectorStore`
+  (`embedding_json`) on the exact same database (and on SQLite in tests).
 
 ---
 
@@ -239,13 +249,13 @@ ai-career-compass/
 │   │   │   ├── deps.py            # Auth + DB dependencies
 │   │   │   └── v1/                # Versioned routers
 │   │   ├── core/                  # Config, JWT/password security, logging
-│   │   ├── data/                  # Curated roles, skills and jobs
+│   │   ├── data/                  # Curated roles, skills, jobs, and verified courses catalog
 │   │   ├── db/                    # Async engine, models, base
 │   │   ├── schemas/               # Pydantic request/response models
-│   │   ├── services/              # Auth, resume, jobs, matching, groq, RAG, assistant, improver…
+│   │   ├── services/              # Auth, resume, jobs, matching, groq, RAG, assistant, improver, planner…
 │   │   └── main.py                # App factory, CORS, lifespan, errors
-│   ├── db/migrations/             # Authoritative Neon SQL migrations (0001–0005)
-│   ├── migrations/                # Alembic revisions (incl. 0004 jobs, 0005 assistant & RAG)
+│   ├── db/migrations/             # Authoritative Neon SQL migrations (0001–0006)
+│   ├── migrations/                # Alembic revisions (0001–0006, head: 0006_skill_gap_learning_planner)
 │   ├── tests/                     # pytest suite (SQLite)
 │   ├── requirements.txt
 │   ├── requirements-dev.txt
@@ -272,6 +282,8 @@ ai-career-compass/
 ├── WEEK2_REPORT.md
 ├── WEEK3_REPORT.md
 ├── WEEK4_REPORT.md
+├── WEEK5_REPORT.md
+├── RAG_PIPELINE.txt
 ├── README.md
 └── .gitignore
 ```
@@ -306,6 +318,7 @@ ai-career-compass/
    - `profiles`, `resumes`, `resume_files`, `roadmaps`, `calendar_events` (with `reminder_minutes`)
    - `jobs`, `saved_jobs`, `applications`, `job_match_results` (Week 3 job finder & hybrid matching)
    - `chat_conversations`, `chat_messages`, `rag_document_chunks` (Week 4 assistant history & RAG, with conditional `pgvector` extension, `vector(256)` column, and HNSW index)
+   - `courses`, `skill_assessments`, `learning_roadmaps`, `roadmap_modules`, `user_progress` (Week 5 verified courses, user-confirmed proficiency, versioned AI learning roadmaps, weekly modules & dynamic topic progress)
    - an `updated_at` trigger per table
    - indexes for email lookup, reset-token lookup, resume history, roadmap
      recency and calendar dates
@@ -318,6 +331,7 @@ ai-career-compass/
    psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0003_product_depth.sql
    psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0004_jobs_matching_tracker.sql
    psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0005_ai_assistant_rag.sql
+   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0006_skill_gap_learning_planner.sql
    ```
 5. Registration creates each account and its profile in one transaction, so no
    external signup trigger is needed.
@@ -518,10 +532,12 @@ job feeds, hybrid matching & application tracking, skill gaps, Groq resilience
 (rate limits, timeouts, invalid JSON, streaming usage), RAG chunking/embeddings/
 retrieval/grounding, `pgvector` SQL generation, conversation CRUD & user isolation,
 resume improvement anti-fabrication rules, roadmap generate/update/delete, calendar
-validation/reminders/`.ics` export and analytics, plus the SQL splitter used by
-migrations (**73 tests total**).
+validation/reminders/`.ics` export and analytics, Week 5 skill classification,
+anti-keyword-inference, verified course catalog, dynamic progress updates,
+roadmap regeneration, invalid LLM fallbacks, plus the SQL splitter used by
+migrations (**80 tests total**).
 
-**Frontend** — **13 tests** with Vitest + React Testing Library:
+**Frontend** — **15 tests** with Vitest + React Testing Library:
 
 ```powershell
 cd frontend
@@ -531,7 +547,8 @@ npm run test
 Coverage includes the landing page, 404 route, protected-route redirect, login
 validation, successful sign-in and dashboard rendering, sidebar navigation, the
 profile header, assistant streaming, markdown tables, job cards & hybrid match modal,
-conversation history sidebar, RAG source citations, Resume Improver tab, and job
+conversation history sidebar, RAG source citations, Resume Improver tab, Week 5
+Skill Gap proficiency confirmation & Dynamic Roadmap topic completion, and job
 source / calendar export controls.
 
 **Full check before shipping:**
@@ -603,13 +620,23 @@ secrets, so pull requests from forks are safe to run.
 - If no `skills` query is supplied, the backend uses the signed-in user's profile
   skills (when a database is available).
 
-### Skill gaps and roadmaps
+### Skill gaps and dynamic learning planner (Week 5)
 
-- Skill gap analysis compares a chosen role against your skills and returns a
-  readiness score, matched/strength lists, prioritised gaps and curated resources.
-- Roadmap generation sequences the highest-value gaps into stages sized around
-  your weekly hours. Roadmaps are saved when persistence is available; otherwise a
-  clearly marked preview is returned.
+- `/api/v1/planner/skills/analysis` compares target role or selected `Job` requirements
+  against user-confirmed `skill_assessments`, profile skills, and resume keyword signals,
+  classifying skills into `strong`, `intermediate`, `beginner`, or `missing`. Resume and
+  profile keywords alone are capped at `beginner` (`unverified`) until confirmed via
+  `PUT /api/v1/planner/skills/assessments`.
+- Verified learning resources (`docs`, `course`, `youtube`, `tutorial`, `project`) are
+  seeded into `public.courses` (101 verified HTTPS links on live Neon) and served via
+  `GET /api/v1/planner/courses`. AI outputs never invent courses or URLs.
+- `POST /api/v1/planner/roadmaps/generate` creates versioned `learning_roadmaps` and
+  weekly `roadmap_modules` with daily tasks, practical exercises, project milestones, and
+  verified course cards. Completing a topic via `PATCH .../topics/{topic_key}` updates
+  `user_progress`, deterministically recalculates progress and readiness score, promotes
+  covered skills, adjusts future module priorities, and provides optional contextual tips.
+- Legacy `/api/v1/skills/*` and `/api/v1/roadmaps/*` routes remain available for backward
+  compatibility.
 
 ### Assistant, RAG, and Resume Improver
 
@@ -726,10 +753,13 @@ secrets, so pull requests from forks are safe to run.
 - [Week 2 report](WEEK2_REPORT.md)
 - [Week 3 report](WEEK3_REPORT.md)
 - [Week 4 report](WEEK4_REPORT.md)
+- [Week 5 report](WEEK5_REPORT.md)
+- [RAG pipeline guide](RAG_PIPELINE.txt)
 
 ---
 
-Built progressively across Weeks 1–4: first-party auth and Neon persistence (Week 1),
+Built progressively across Weeks 1–5: first-party auth and Neon persistence (Week 1),
 hardening, Alembic, Docker, CI and streaming (Week 2), hybrid AI job matching and
-application tracking (Week 3), and RAG-grounded career coaching, persistent
-conversations, and anti-fabrication resume improvement (Week 4).
+application tracking (Week 3), RAG-grounded career coaching, persistent
+conversations, and anti-fabrication resume improvement (Week 4), and classified
+skill gap analysis, verified course planning, and dynamic learning roadmaps (Week 5).

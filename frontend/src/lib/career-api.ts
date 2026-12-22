@@ -21,11 +21,17 @@ import type {
   ConversationListResponse,
   ConversationSummary,
   DashboardSummary,
+  DynamicTopicUpdateResponse,
   HealthResponse,
   JobFilters,
   JobMatch,
   JobRecommendationResponse,
   JobSyncResponse,
+  LearningRoadmap,
+  LearningRoadmapGenerateRequest,
+  LearningRoadmapListResponse,
+  LearningRoadmapRegenerateRequest,
+  PlannerCourseListResponse,
   Profile,
   ProfileUpdate,
   RagReindexResponse,
@@ -40,9 +46,13 @@ import type {
   RoleListResponse,
   SavedJob,
   SavedJobListResponse,
+  SkillAnalysisResponse,
+  SkillAssessmentInput,
+  SkillAssessmentListResponse,
   SkillGapResponse,
   SourceReference,
   TokenUsage,
+  TopicProgressUpdateRequest,
 } from "@/types";
 
 export async function fetchHealth(): Promise<HealthResponse> {
@@ -523,4 +533,118 @@ export async function exportCalendarIcs(): Promise<void> {
 export async function fetchDashboardSummary(): Promise<DashboardSummary> {
   const { data } = await api.get<DashboardSummary>("/analytics/summary");
   return data;
+}
+
+// ---------------------------------------------------------------------------
+// Week 5: AI Skill Gap Analyzer, Verified Courses & Dynamic Learning Planner
+// ---------------------------------------------------------------------------
+
+export async function fetchSkillAnalysis(params: {
+  role?: string;
+  job_id?: string | null;
+  skills?: string;
+  include_ai?: boolean;
+}): Promise<SkillAnalysisResponse> {
+  const { data } = await api.get<SkillAnalysisResponse>("/planner/skills/analysis", {
+    params: {
+      role: params.role || undefined,
+      job_id: params.job_id || undefined,
+      skills: params.skills || undefined,
+      include_ai: params.include_ai ?? true,
+    },
+  });
+  return data;
+}
+
+export async function fetchSkillAssessments(): Promise<SkillAssessmentListResponse> {
+  const { data } = await api.get<SkillAssessmentListResponse>("/planner/skills/assessments");
+  return data;
+}
+
+export async function saveSkillAssessments(
+  assessments: SkillAssessmentInput[],
+): Promise<SkillAssessmentListResponse> {
+  const { data } = await api.put<SkillAssessmentListResponse>("/planner/skills/assessments", {
+    assessments,
+  });
+  return data;
+}
+
+export async function fetchPlannerCourses(params?: {
+  skill?: string;
+  resource_type?: string;
+  difficulty?: string;
+  q?: string;
+  limit?: number;
+}): Promise<PlannerCourseListResponse> {
+  const { data } = await api.get<PlannerCourseListResponse>("/planner/courses", {
+    params: {
+      skill: params?.skill || undefined,
+      resource_type: params?.resource_type || undefined,
+      difficulty: params?.difficulty || undefined,
+      q: params?.q || undefined,
+      limit: params?.limit ?? 80,
+    },
+  });
+  return data;
+}
+
+export async function generateLearningRoadmap(
+  payload: LearningRoadmapGenerateRequest,
+): Promise<LearningRoadmap> {
+  const { data } = await api.post<LearningRoadmap>("/planner/roadmaps/generate", payload, {
+    timeout: 60000,
+  });
+  return data;
+}
+
+export async function fetchLatestLearningRoadmap(): Promise<LearningRoadmap | null> {
+  try {
+    const { data } = await api.get<LearningRoadmap>("/planner/roadmaps/latest");
+    return data;
+  } catch (error: unknown) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "response" in error &&
+      (error as { response?: { status?: number } }).response?.status === 404
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function fetchLearningRoadmaps(): Promise<LearningRoadmapListResponse> {
+  const { data } = await api.get<LearningRoadmapListResponse>("/planner/roadmaps");
+  return data;
+}
+
+export async function regenerateLearningRoadmap(
+  roadmapId: string,
+  payload: LearningRoadmapRegenerateRequest,
+): Promise<LearningRoadmap> {
+  const { data } = await api.post<LearningRoadmap>(
+    `/planner/roadmaps/${encodeURIComponent(roadmapId)}/regenerate`,
+    payload,
+    { timeout: 60000 },
+  );
+  return data;
+}
+
+export async function updatePlannerTopic(
+  roadmapId: string,
+  moduleId: string,
+  topicKey: string,
+  payload: TopicProgressUpdateRequest,
+): Promise<DynamicTopicUpdateResponse> {
+  const { data } = await api.patch<DynamicTopicUpdateResponse>(
+    `/planner/roadmaps/${encodeURIComponent(roadmapId)}/modules/${encodeURIComponent(moduleId)}/topics/${encodeURIComponent(topicKey)}`,
+    payload,
+  );
+  return data;
+}
+
+export async function deleteLearningRoadmap(roadmapId: string): Promise<void> {
+  await api.delete(`/planner/roadmaps/${encodeURIComponent(roadmapId)}`);
 }

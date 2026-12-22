@@ -1,0 +1,727 @@
+================================================================================
+              RETRIEVAL-AUGMENTED GENERATION (RAG) PIPELINE
+    Detailed Conceptual Guide & AI Career Compass Implementation Walkthrough
+================================================================================
+
+TABLE OF CONTENTS
+-----------------
+ 1. What is RAG and Why Do We Need It?
+ 2. RAG vs. Fine-Tuning vs. Stuffing Everything into a Prompt
+ 3. High-Level RAG Architecture (Two-Phase Flow)
+ 4. Core RAG Concepts Explained Step by Step
+    4.1 Document Ingestion & Data Scoping
+    4.2 Chunking & Overlap
+    4.3 Content Hashing & Incremental Sync
+    4.4 Embeddings & Vector Math (Cosine Similarity)
+    4.5 Vector Databases & Approximate Nearest Neighbor Search (HNSW)
+    4.6 Retrieval (Top-K, Thresholds, Ephemeral Context)
+    4.7 Augmentation (Prompt Grounding & Inline Citations)
+    4.8 Generation, Streaming & Graceful Fallbacks
+ 5. How RAG Is Implemented in AI Career Compass (Exact Code Walkthrough)
+    5.1 Separation of Concerns (Groq LLM vs. Embeddings vs. Vector Store)
+    5.2 Collected Career Source Documents (User-Scoped)
+    5.3 Boundary-Aware Chunking (rag_service.py)
+    5.4 Incremental SHA-256 Indexing (rag_service.py)
+    5.5 Embedding Providers (embedding_service.py)
+    5.6 Vector Store Abstraction (vector_store.py)
+    5.7 PostgreSQL / pgvector Schema (0005_ai_assistant_rag.sql)
+    5.8 Retrieval & Ephemeral Job Description Scoring
+    5.9 Grounded Prompting, Citations, Guided Fallback & SSE Streaming
+    5.10 API Endpoints (api/v1/assistant.py)
+    5.11 Security & Multi-Tenant Isolation
+ 6. Configuration & Environment Variables (config.py)
+ 7. End-to-End Trace Example (From User Question to Cited Answer)
+ 8. Common RAG Failure Modes & How to Fix Them
+ 9. Testing & Verification in This Repository
+10. Quick Glossary
+
+
+================================================================================
+1. WHAT IS RAG AND WHY DO WE NEED IT?
+================================================================================
+
+Retrieval-Augmented Generation (RAG) is an AI architecture pattern that combines
+two systems:
+
+  1. A RETRIEVER  -> searches a knowledge base to find the most relevant pieces
+                     of factual information for the user's question.
+  2. A GENERATOR  -> a Large Language Model (LLM) that reads the retrieved facts
+                     and writes a grounded, natural-language answer.
+
+Without RAG, an LLM can only rely on patterns memorized during training. That
+causes four major problems in real applications:
+
+  - Hallucinations     : The model confidently invents facts it does not know
+                         (e.g., making up work experience, skills, or scores).
+  - Private Data Gap   : A public LLM has never seen a specific user's resume,
+                         saved jobs, application status, or roadmap.
+  - Stale Knowledge    : Training data has a cutoff date; updating a user's
+                         resume or database should take effect immediately.
+  - No Verifiability   : Without retrieved source chunks, the app cannot show
+                         WHERE a claim came from (no [S1], [S2] citations).
+
+RAG solves all four: instead of asking the LLM to "remember" user facts, we
+fetch the exact relevant facts from our database right before generation,
+inject them into the prompt with source IDs ([S1], [S2], ...), and instruct the
+LLM to answer strictly from those sources and cite them inline.
+
+
+================================================================================
+2. RAG VS. FINE-TUNING VS. STUFFING EVERYTHING INTO A PROMPT
+================================================================================
+
++--------------------+-------------------+------------------+------------------+
+| Aspect             | RAG               | Fine-Tuning      | Full Context     |
++--------------------+-------------------+------------------+------------------+
+| Teaches new facts? | Yes (instant)     | Poorly / slowly  | Yes (if it fits) |
+| Private per-user   | Excellent (filter | Unsafe / costly  | Works for tiny   |
+| data isolation     | by user_id)       | per user         | datasets only    |
+| Update frequency   | Real-time / hash  | Hours/days to    | Every request    |
+|                    | diff sync         | retrain          | (re-send all)    |
+| Source citations   | Native ([S1]..)   | Very difficult   | Possible, noisy  |
+| Token cost         | Low (Top-K only)  | Low at inference | High (lots of    |
+|                    |                   |                  | irrelevant text) |
+| Best used for      | Grounding answers | Tone, style,     | One-off small    |
+|                    | in changing data  | output format    | documents        |
++--------------------+-------------------+------------------+------------------+
+
+Summary: Use RAG when answers must reflect live, factual, user-specific records
+with verifiable citations.
+
+
+================================================================================
+3. HIGH-LEVEL RAG ARCHITECTURE (TWO-PHASE FLOW)
+================================================================================
+
+Every RAG pipeline has TWO phases:
+
+PHASE A: INDEXING (Offline / Incremental on Change)
+---------------------------------------------------
+
+  [Data Sources]
+  (Profile, Resume, ATS Analysis, Skill Gaps, Roadmap,
+   Job Matches, Saved Jobs, Applications)
+         |
+         v
+  [1. Collect & Clean Text]     --> Strictly scoped to user_id
+         |
+         v
+  [2. Boundary-Aware Chunking]  --> Split into overlapping pieces
+         |                          (default: 750 chars, 120 overlap)
+         v
+  [3. Content Hash Diff]        --> SHA-256(model_name + ":" + chunk)
+         |                          Skip re-embedding if nothing changed!
+         v
+  [4. Embedding Model]          --> Convert each text chunk to a dense
+         |                          numeric vector (e.g., 256 floats)
+         v
+  [5. Vector Store Upsert]      --> Save chunk text, metadata, hash, and
+                                    vector in PostgreSQL (pgvector or JSON)
+
+
+PHASE B: QUERY & GENERATION (Online, Per User Message)
+------------------------------------------------------
+
+  [User Question]  (e.g., "Which skills am I missing for my target role?")
+         |
+         v
+  [1. Sync User Index]          --> Runs incremental Phase A check first
+         |
+         v
+  [2. Embed Query]              --> Convert question to vector using the
+         |                          SAME embedding model as indexing
+         v
+  [3. Similarity Search]        --> Cosine similarity WHERE user_id = :uid
+         |                          (plus optional ephemeral JD scored in RAM)
+         v
+  [4. Select Top-K Chunks]      --> Ranked highest-to-lowest score, labeled
+         |                          [S1], [S2], ..., [Sk]
+         v
+  [5. Augment System Prompt]    --> Combine instructions + structured snapshot
+         |                          + formatted [S1]..[Sk] source blocks
+         v
+  [6. LLM Generation]           --> Groq API (streaming SSE or JSON), OR
+         |                          deterministic guided fallback if no key
+         v
+  [7. Return & Persist]         --> Send answer + citations + token usage
+                                    Save to chat_messages in PostgreSQL
+
+
+================================================================================
+4. CORE RAG CONCEPTS EXPLAINED STEP BY STEP
+================================================================================
+
+4.1 DOCUMENT INGESTION & DATA SCOPING
+-------------------------------------
+Raw records in a database (JSON blobs, SQL rows, PDF resume text) must be turned
+into clean, readable text documents with metadata:
+  - source_type  : Category (e.g., "resume", "skill_gap", "job_match")
+  - source_id    : Stable identifier of the underlying record
+  - source_label : Human-readable title shown to the user in citations
+  - content      : Normalized plain text describing the record
+  - metadata     : Extra structured fields (e.g., ats_score, match_score)
+
+In multi-user apps, ingestion MUST filter every query by the authenticated
+user's ID. That prevents cross-user data leakage at the source.
+
+
+4.2 CHUNKING & OVERLAP
+----------------------
+Why not embed an entire 5-page resume or long job description as one vector?
+  - A single vector averages together too many unrelated topics (education,
+    skills, projects, contact info), diluting retrieval precision.
+  - LLMs have limited prompt budgets; injecting huge documents wastes tokens
+    and increases distraction ("lost in the middle").
+
+Chunking splits documents into smaller focused pieces. Good chunking:
+  - Respects natural boundaries: paragraphs -> sentences -> hard character slice
+    (never cuts mid-word unless a single sentence exceeds chunk_size).
+  - Uses OVERLAP: the last N characters of chunk i are repeated at the start of
+    chunk i+1. This prevents losing context when an important fact spans a
+    split boundary.
+
+Visual example (chunk_size=750, chunk_overlap=120):
+
+  Full text:  [==================== 1,600 characters ====================]
+  Chunk 0:    [------ 0..750 ------]
+  Chunk 1:                    [-- 630..1380 --]
+  Chunk 2:                                   [-- 1260..1600 --]
+                              ^overlap       ^overlap
+                              (120 chars)    (120 chars)
+
+
+4.3 CONTENT HASHING & INCREMENTAL SYNC
+--------------------------------------
+Calling an embedding API on every chat message is slow and expensive. By storing
+a cryptographic hash (SHA-256) of:
+
+    hash = SHA-256( embedding_model_name + ":" + chunk_text )
+
+we can compare existing database hashes against newly generated chunk hashes:
+  - If all chunk keys and hashes match -> SKIP embedding and DB writes.
+  - If a document changed, was added, was deleted, or the embedding model
+    changed -> re-embed and upsert only when needed, deleting stale chunks.
+
+Including the embedding_model_name in the hash is critical: if you switch
+embedding models, the old vectors live in a DIFFERENT mathematical space and
+must be regenerated automatically.
+
+
+4.4 EMBEDDINGS & VECTOR MATH (COSINE SIMILARITY)
+------------------------------------------------
+An embedding is a fixed-length list of floating-point numbers representing the
+meaning/features of a piece of text:
+
+    "Python FastAPI backend developer"  -> [0.12, -0.04, 0.31, ..., 0.08]
+    "REST API engineering with Python"  -> [0.11, -0.03, 0.29, ..., 0.09]
+    "Baking sourdough bread recipes"    -> [-0.21, 0.44, -0.15, ..., 0.02]
+
+Texts about similar concepts point in similar directions in vector space.
+
+Cosine Similarity measures the angle between two vectors A and B:
+
+                        A . B                 sum(A[i] * B[i])
+    cos_sim(A, B) = ------------- = ------------------------------------
+                    ||A|| * ||B||   sqrt(sum(A[i]^2)) * sqrt(sum(B[i]^2))
+
+  - +1.0 = identical direction (strong match)
+  -  0.0 = orthogonal / unrelated
+  - -1.0 = opposite direction
+
+If vectors are L2-normalized (length ||A|| = 1), cosine similarity simplifies
+to the dot product (A . B).
+
+In PostgreSQL pgvector, the `<=>` operator computes COSINE DISTANCE:
+
+    cosine_distance   = 1 - cosine_similarity   (0.0 = identical, 2.0 = opposite)
+    cosine_similarity = 1 - (embedding <=> query_vector)
+
+
+4.5 VECTOR DATABASES & HNSW INDEXING
+------------------------------------
+A vector store persists chunk text + metadata + vectors and supports fast
+nearest-neighbor queries filtered by metadata (like user_id).
+
+For small-to-medium datasets, exact scanning is very fast. For large datasets,
+pgvector provides an HNSW (Hierarchical Navigable Small World) graph index using
+`vector_cosine_ops`:
+  - Trades tiny approximate accuracy for fast sub-linear search time.
+  - Lives directly inside PostgreSQL alongside relational tables, so there is
+    no extra database to host, back up, or keep in sync.
+
+
+4.6 RETRIEVAL (TOP-K, THRESHOLDS, EPHEMERAL CONTEXT)
+----------------------------------------------------
+At query time:
+  - Retrieve up to `top_k` highest-scoring chunks (default: 6).
+  - Filter out weak noise using `min_score` (default: 0.05).
+  - Fallback safety: if the user HAS indexed chunks, yet none clear `min_score`
+    (e.g., a very broad question like "Help me"), fetch the top 2-3 chunks with
+    `min_score = -1.0` so the assistant still has grounded context.
+  - Ephemeral context: temporary inputs (like a pasted job description in a
+    single chat turn) can be chunked and scored in memory, merged into the
+    ranked results, and NEVER written into the user's persistent database index.
+
+
+4.7 AUGMENTATION (PROMPT GROUNDING & INLINE CITATIONS)
+------------------------------------------------------
+Retrieved chunks are formatted into a numbered context block:
+
+    [S1] (skill_gap | Skill Gaps: Backend Engineer | relevance=0.64)
+    Skill gap analysis for target role Backend Engineer: readiness score 68%.
+    Matched skills: Python, SQL, FastAPI.
+    Missing skills: Docker (high), Redis (medium).
+
+    [S2] (resume | Resume: resume.pdf | relevance=0.51)
+    ...
+
+Then the system prompt sets strict grounding rules:
+  - Answer ONLY using provided context and retrieved sources.
+  - Cite facts inline using `[S1]`, `[S2]`, etc.
+  - Never invent employers, degrees, metrics, or certifications.
+  - Return the structured source metadata array alongside the reply so the UI
+    can render clickable/expandable citation cards.
+
+
+4.8 GENERATION, STREAMING & GRACEFUL FALLBACKS
+----------------------------------------------
+The generator can return:
+  - Standard JSON response (`POST /api/v1/assistant/chat`)
+  - Real-time Server-Sent Events (`POST /api/v1/assistant/chat/stream`) with:
+      * event: meta  (mode, model, sources, conversation_id, disclaimer)
+      * event: delta (incremental text tokens)
+      * event: done  (final cleaned reply, sources, token usage)
+  - Deterministic Guided Fallback: if the LLM API key is missing, times out, or
+    hits rate limits, the system still generates structured, grounded guidance
+    using the retrieved snapshot and appends a "## Sources Referenced" footer.
+
+
+================================================================================
+5. HOW RAG IS IMPLEMENTED IN AI CAREER COMPASS (EXACT CODE WALKTHROUGH)
+================================================================================
+
+5.1 SEPARATION OF CONCERNS
+--------------------------
+Important architectural rule in this project:
+  - Groq is used STRICTLY for LLM inference (chat completion, streaming, JSON).
+  - Groq does NOT provide embeddings or a vector database.
+  - Embeddings and vector storage are independently configurable and live inside
+    the same single primary database (Neon PostgreSQL).
+
+Key source files:
+  - backend/app/services/rag_service.py        -> Collection, chunking, hash sync,
+                                                  retrieval, context formatting
+  - backend/app/services/embedding_service.py  -> Embedding providers & math
+  - backend/app/services/vector_store.py       -> pgvector & JSON SQL vector store
+  - backend/app/services/assistant_service.py  -> Snapshot, prompting, Groq calls,
+                                                  SSE streaming, guided fallback
+  - backend/app/api/v1/assistant.py            -> REST & SSE endpoints
+  - backend/app/core/config.py                 -> Typed settings & env defaults
+  - backend/db/migrations/0005_ai_assistant_rag.sql -> Database tables & indexes
+  - backend/tests/test_assistant_rag_week4.py  -> Unit & integration tests
+
+
+5.2 COLLECTED CAREER SOURCE DOCUMENTS (user-scoped)
+---------------------------------------------------
+`collect_user_career_documents()` in `rag_service.py` collects up to 8 source
+types strictly filtered by `user_id`:
+
+  1. profile         : Full name, target role, headline, location, bio,
+                       canonicalized technical skills.
+  2. resume          : Full extracted text of the selected (or latest) resume.
+  3. resume_analysis : ATS score/100, grade, summary, present/missing sections,
+                       detected skills, top 6 strengths & top 6 suggestions.
+  4. skill_gap       : Computed via `build_skill_gap(target_role, skills)`:
+                       readiness %, matched skills, top 12 prioritized gaps,
+                       recommended focus, next steps.
+  5. roadmap         : Latest roadmap summary + up to 8 stages with duration,
+                       completion counts (`done/total tasks`), and focus areas.
+  6. job_match       : Top 8 `JobMatchResult` rows joined with `Job` (scores:
+                       overall, skill, semantic, experience, education; matched
+                       and missing skills; explanation).
+  7. saved_job       : Up to 10 bookmarked jobs with description (first 500
+                       chars), required skills, and user notes.
+  8. application     : Up to 15 tracked applications with status, applied date,
+                       interview date, and notes.
+
+  (Note: `job_description` is an ephemeral 9th source type built on the fly
+   when the user pastes a JD or selects a job for comparison; it is never
+   saved in `rag_document_chunks`.)
+
+
+5.3 BOUNDARY-AWARE CHUNKING (`chunk_text` in `rag_service.py`)
+--------------------------------------------------------------
+Steps performed by `chunk_text(text, chunk_size=750, chunk_overlap=120)`:
+  1. Normalize line endings (`\r\n` -> `\n`), collapse horizontal spaces, and
+     collapse 3+ blank lines down to `\n\n`.
+  2. Clamp `chunk_size >= 160` and `0 <= chunk_overlap <= chunk_size // 2`.
+  3. If text fits inside `chunk_size`, return `[cleaned]` immediately.
+  4. Split into paragraphs (`\n{2,}`). If a paragraph is too long, split it into
+     sentences (`(?<=[.!?])\s+`). If a single sentence is still too long, slice
+     it with step `max(80, chunk_size - chunk_overlap)`.
+  5. Greedily pack units into the current chunk up to `chunk_size`. When full,
+     flush the chunk and seed the next chunk with the trailing `chunk_overlap`
+     characters of the previous chunk.
+
+
+5.4 INCREMENTAL SHA-256 INDEXING (`sync_user_rag_index` in `rag_service.py`)
+----------------------------------------------------------------------------
+  1. Select vector store via `get_vector_store(session, settings)`.
+  2. Select embedding provider via `get_embedding_provider(settings)`.
+  3. Collect all user career documents and chunk them.
+  4. Compute `chunk_hash = SHA-256(f"{provider.model_name}:{piece}")`.
+  5. Load existing `(source_type, source_id, chunk_index) -> content_hash` map
+     from the DB (skipped when `force=True`, e.g., manual `/rag/reindex`).
+  6. Re-index ONLY if:
+       - `force=True`, OR
+       - The set of chunk keys changed (added/removed documents/chunks), OR
+       - Any chunk's SHA-256 hash changed.
+  7. If `chunk_specs` is empty, delete any leftover chunks for the user.
+  8. Embed all chunks via `_safe_embed()` (automatically falls back to local
+     embeddings if the external embedding provider raises `EmbeddingError`).
+  9. Upsert chunks into the vector store with `replace_user_index=True` so
+     stale chunks are removed atomically.
+
+
+5.5 EMBEDDING PROVIDERS (`embedding_service.py`)
+------------------------------------------------
+Configured via `EMBEDDING_PROVIDER` (`auto` | `openai` | `ollama` | `local`):
+
+  A. `OpenAICompatibleEmbeddingProvider`
+     - Works with OpenAI, Ollama (`/v1/embeddings`), Voyage, Together, etc.
+     - Sends `POST {base_url}/embeddings` with Bearer auth (when key provided).
+     - Sends `dimensions` parameter when `provider_name == "openai"`.
+     - Sorts response items by `index`, validates payload, and L2-normalizes
+       every returned vector.
+     - Default URLs & models:
+         * openai : https://api.openai.com/v1     | text-embedding-3-small
+         * ollama : http://localhost:11434/v1     | nomic-embed-text
+     - In `auto` mode: uses OpenAI if `EMBEDDING_API_KEY` is set; otherwise
+       uses `LocalHashEmbeddingProvider`.
+
+  B. `LocalHashEmbeddingProvider` (Offline / Zero-Key Deterministic Fallback)
+     - Produces dense L2-normalized vectors (default 256 dimensions).
+     - Model name format: `hashed-ngram-v1-{dimensions}`.
+     - Feature extraction pipeline (`_tokenize_with_features`):
+         * Stop-word removal & regex tokenization (`[a-z0-9][a-z0-9+#.\-/]*`)
+           so terms like `c++`, `node.js`, `ci/cd` stay intact.
+         * Lightweight suffix stemming (e.g., `building` -> `build`).
+         * Raw token feature (weight 0.5) & stemmed feature (weight 1.0).
+         * Career-domain concept expansion bridge (weight 0.35), e.g.:
+             - "ats"     -> resume, score, applicant, tracking, keyword, section
+             - "missing" -> gap, lacking, needed, absent, unmatched
+             - "roadmap" -> learning, plan, schedule, week, study, milestone
+         * Character 4-grams for tokens length >= 5 (weight 0.2) to capture
+           partial spelling and tech variants.
+         * Word bigrams (weight 0.8) for phrases like "ats score" or
+           "missing skills".
+     - Signed Feature Hashing (Weinberger-style trick):
+         * Uses `blake2b(digest_size=8)` on each feature name.
+         * Bucket = `raw_int % dimensions`
+         * Sign   = `+1` or `-1` from bit 32 (cancels collisions on average)
+         * Value  = `weight * (1 + ln(term_frequency))`
+     - L2-normalizes the resulting vector so cosine similarity works cleanly.
+
+
+5.6 VECTOR STORE ABSTRACTION (`vector_store.py`)
+------------------------------------------------
+Configured via `VECTOR_STORE_BACKEND` (`auto` | `pgvector` | `json_sql`):
+
+  `detect_pgvector_support(session)`:
+    - Verifies dialect is `postgresql`.
+    - Checks `pg_extension` contains `extname = 'vector'`.
+    - Checks `information_schema.columns` has `public.rag_document_chunks.embedding`.
+
+  A. `PgVectorStore` (used on Neon PostgreSQL when pgvector is enabled)
+     - Inherits CRUD helpers from `SqlAlchemyJsonVectorStore` so
+       `embedding_json` is ALSO kept populated (lossless fallback/migration).
+     - Populates native `embedding vector(256)` column when `len(vec) == 256`.
+     - Searches using native cosine distance operator `<=>`:
+         SELECT ..., (1 - (embedding <=> CAST(:vec AS vector))) AS score
+         FROM public.rag_document_chunks
+         WHERE user_id = :user_id AND embedding IS NOT NULL
+         ORDER BY embedding <=> CAST(:vec AS vector) ASC
+         LIMIT :limit
+     - If query vector dimension != 256, automatically delegates to the JSON
+       cosine search method instead of failing.
+
+  B. `SqlAlchemyJsonVectorStore` (fallback on SQLite tests or Postgres w/o pgvector)
+     - Stores vectors in `embedding_json` (JSONB on Postgres / JSON on SQLite).
+     - Filters rows by `user_id` (and optional `source_types`).
+     - Computes exact `cosine_similarity()` in Python, filters by `min_score`,
+       sorts descending, and returns `top_k`.
+
+
+5.7 POSTGRESQL / PGVECTOR SCHEMA (`0005_ai_assistant_rag.sql`)
+--------------------------------------------------------------
+Three core tables (all cascading delete on `public.profiles(id)`):
+
+  1. `chat_conversations`
+     - id (uuid PK), user_id (uuid FK), title (varchar 160),
+       context_metadata (jsonb), last_message_at, created_at, updated_at.
+     - Indexed on `(user_id, last_message_at desc)`.
+
+  2. `chat_messages`
+     - id (uuid PK), conversation_id (uuid FK), user_id (uuid FK),
+       role ('user' | 'assistant'), content (text), mode, model,
+       sources (jsonb -> saved [S1], [S2] citations!),
+       prompt_tokens, completion_tokens, total_tokens, created_at.
+     - Indexed on `(conversation_id, created_at asc)`.
+
+  3. `rag_document_chunks`
+     - id (uuid PK), user_id (uuid FK),
+       source_type (varchar 40), source_id (varchar 120),
+       source_label (varchar 200), chunk_index (int),
+       content (text), content_hash (varchar 64), metadata_json (jsonb),
+       embedding_provider (varchar 60), embedding_model (varchar 120),
+       embedding_dim (int default 256), embedding_json (jsonb),
+       embedding (vector(256) -- added dynamically when pgvector exists),
+       created_at, updated_at.
+     - UNIQUE constraint: `(user_id, source_type, source_id, chunk_index)`.
+     - Indexes: `user_id`, `source_type`, `content_hash`,
+       `(user_id, source_type, source_id)`, and HNSW cosine index:
+       `ix_rag_chunks_embedding_cosine USING hnsw (embedding vector_cosine_ops)`.
+
+
+5.8 RETRIEVAL & EPHEMERAL JOB DESCRIPTION SCORING
+-------------------------------------------------
+`retrieve_career_context()` in `rag_service.py`:
+  1. Calls `sync_user_rag_index()` if DB session is available.
+  2. Embeds the user's `query` via `_safe_embed()`.
+  3. Searches the vector store with `top_k` (default 6) and `min_score` (0.05).
+  4. If zero hits cleared `min_score` but `indexed_chunks > 0`, retries with
+     `top_k = min(3, resolved_top_k)` and `min_score = -1.0`.
+  5. Builds ephemeral chunks for any pasted `job_title` / `job_description`
+     (or `resume_text_override` when no DB is attached), embeds them, computes
+     cosine similarity in memory, and tags `metadata={"ephemeral": True}`.
+  6. Merges DB hits + ephemeral hits, sorts by `score` descending, takes top K.
+  7. Assigns sequential citation IDs: `S1`, `S2`, ..., `Sk` with a compact
+     240-char `snippet` for UI display and full `content` for prompt grounding.
+
+
+5.9 GROUNDED PROMPTING, CITATIONS, GUIDED FALLBACK & SSE STREAMING
+------------------------------------------------------------------
+In `assistant_service.py`:
+  - `load_assistant_snapshot()` loads structured user records AND calls
+    `retrieve_career_context()` (wrapped in try/except so RAG errors degrade
+    gracefully instead of breaking chat).
+  - `_build_messages()` sends:
+      1. `SYSTEM_PROMPT` (strict grounding, inline `[S1]`/`[S2]` citation rules,
+         distinction between missing skills vs. missing evidence, experience-
+         tier tailoring, Markdown table rules, anti-hallucination guardrails).
+      2. A second `system` message containing `_format_context_block(snapshot)`,
+         which ends with `format_rag_context(snapshot.rag_chunks)`.
+      3. Up to the last 10 turns of conversation history.
+      4. The current user message.
+  - `get_assistant_reply()` calls `GroqService.chat_completion_with_usage()`.
+    If `GROQ_API_KEY` is missing or the request fails, it falls back to
+    `_guided_reply()`, which handles resume reviews, tables, missing skills,
+    project ideas, study plans, job matches, interviews, and tech concepts,
+    appending `## Sources Referenced` with `[S1] ...` citations.
+  - `stream_assistant_reply()` yields SSE events:
+      * `event: meta`  -> mode, model, sources, rag_backend, conversation info
+      * `event: delta` -> streamed chunks of text
+      * `event: done`  -> final postprocessed reply, sources, token usage
+    and calls `on_complete` to persist the assistant message, its `sources`,
+    and token counts (`prompt_tokens`, `completion_tokens`, `total_tokens`)
+    into `chat_messages`.
+
+
+5.10 API ENDPOINTS (`backend/app/api/v1/assistant.py`)
+------------------------------------------------------
+Prefix: `/api/v1/assistant` (all require JWT authentication):
+
+  - `POST   /chat`                         -> Grounded RAG chat (JSON + sources)
+  - `POST   /chat/stream`                  -> Grounded RAG chat (SSE streaming)
+  - `GET    /rag/status`                   -> Vector backend, pgvector availability,
+                                              embedding provider/model/dims,
+                                              authenticated user's chunk count
+  - `POST   /rag/reindex`                  -> Force full re-chunk & re-embed of
+                                              authenticated user's career index
+  - `POST   /rag/search`                   -> Direct semantic search test (returns
+                                              scored `[S1]`..`[Sk]` hits, supports
+                                              optional `source_types` filter)
+  - `GET    /context-jobs`                 -> Saved, matched & applied jobs for
+                                              assistant JD comparison dropdown
+  - `GET    /conversations`                -> List user's conversations
+  - `POST   /conversations`                -> Create conversation
+  - `GET    /conversations/{id}`           -> Hydrate messages + saved citations
+  - `PATCH  /conversations/{id}`           -> Rename conversation
+  - `DELETE /conversations/{id}`           -> Delete conversation (cascade)
+  - `POST   /resume-improve`               -> Section-level resume editing with
+                                              anti-fabrication guardrails
+
+
+5.11 SECURITY & MULTI-TENANT ISOLATION
+--------------------------------------
+  - Every database query filters by `user.id` derived from the verified JWT.
+  - Cross-user access to conversations, resumes, or RAG chunks returns 404.
+  - External API keys (`GROQ_API_KEY`, `EMBEDDING_API_KEY`) stay strictly on
+    the backend; the frontend never talks to Neon or Groq directly.
+  - Ephemeral pasted job descriptions are scored in memory only and never
+    persisted to `rag_document_chunks`.
+
+
+================================================================================
+6. CONFIGURATION & ENVIRONMENT VARIABLES (backend/app/core/config.py)
+================================================================================
+
+  Variable                   Default                      Purpose
+  -------------------------  ---------------------------  ----------------------
+  GROQ_API_KEY               (None)                       LLM inference key
+  GROQ_MODEL                 openai/gpt-oss-120b          Default Groq model
+  GROQ_BASE_URL              https://api.groq.com/        Groq API endpoint
+                             openai/v1
+  GROQ_TIMEOUT_SECONDS       25.0                         LLM request timeout
+  GROQ_MAX_RETRIES           2                            Retry budget on 429
+
+  EMBEDDING_PROVIDER         auto                         auto | openai | ollama
+                                                          | local
+  EMBEDDING_API_KEY          (None)                       Key for OpenAI/compat
+  EMBEDDING_BASE_URL         (None)                       Override base URL
+  EMBEDDING_MODEL            text-embedding-3-small       Remote embedding model
+  EMBEDDING_DIMENSIONS       256                          Vector size (matches
+                                                          pgvector column)
+  EMBEDDING_TIMEOUT_SECONDS  20.0                         Embed HTTP timeout
+
+  VECTOR_STORE_BACKEND       auto                         auto | pgvector |
+                                                          json_sql
+  RAG_TOP_K                  6                            Max retrieved chunks
+  RAG_CHUNK_SIZE             750                          Target chunk length
+  RAG_CHUNK_OVERLAP          120                          Overlap between chunks
+  RAG_MIN_SCORE              0.05                         Min cosine similarity
+
+
+================================================================================
+7. END-TO-END TRACE EXAMPLE
+================================================================================
+
+User asks: "Which skills am I missing for my target role?"
+
+  Step 1: Browser sends `POST /api/v1/assistant/chat/stream` with Bearer JWT,
+          `conversation_id`, `message`, and `use_rag: true`.
+  Step 2: FastAPI authenticates JWT -> extracts `user.id`. Saves user message
+          in `chat_messages`.
+  Step 3: `load_assistant_snapshot()` loads profile, latest resume, skill gap,
+          roadmap, matches, saved jobs, applications.
+  Step 4: `retrieve_career_context()` calls `sync_user_rag_index()`:
+            - Collects user's career documents.
+            - Chunks them (750 chars, 120 overlap).
+            - Compares SHA-256 hashes -> unchanged docs are skipped!
+            - Re-embeds only if something changed.
+  Step 5: Embeds `"Which skills am I missing for my target role?"` -> 256-dim
+          L2-normalized vector.
+  Step 6: Runs cosine similarity search `WHERE user_id = :uid`.
+          Top hits returned:
+            - [S1] skill_gap  | "Skill Gaps: Backend Engineer"  | score=0.68
+            - [S2] resume     | "Resume: student_resume.pdf"    | score=0.51
+            - [S3] job_match  | "Job Match: API Engineer @ X"   | score=0.47
+            - ...up to S6.
+  Step 7: `_build_messages()` builds the grounded system prompt + `[S1]..[S6]`
+          context block + last 10 chat turns + user question.
+  Step 8: `GroqService.stream_chat_completion_events()` streams tokens.
+          Client receives:
+            - `meta`  with `[S1]..[S6]` metadata and `rag_backend: "pgvector"`
+            - `delta` chunks: "Based on your skill gap report [S1]..."
+            - `done`  with cleaned reply, citations, and token usage.
+  Step 9: `on_complete` writes the assistant reply, `sources` JSON, and token
+          usage into `chat_messages`. Later reloads show the exact citations!
+
+
+================================================================================
+8. COMMON RAG FAILURE MODES & HOW TO FIX THEM
+================================================================================
+
+  1. Poor Retrieval (Right info exists, wrong chunks come back)
+     - Cause : Chunks too large/small, weak embeddings, or phrasing mismatch.
+     - Fixes : Tune chunk_size/overlap, switch from `local` to a semantic model
+               (OpenAI `text-embedding-3-small` or Ollama `nomic-embed-text`),
+               add query/concept expansion, or combine keyword + vector search
+               (hybrid retrieval).
+
+  2. Hallucination Despite Retrieval
+     - Cause : Weak system prompt or model filling gaps with training memory.
+     - Fixes : Explicitly forbid inventing facts, separate "missing skills" vs.
+               "missing evidence", lower temperature (this repo uses 0.25), and
+               require inline `[S1]` citations.
+
+  3. Stale Index (User updated resume, chatbot quotes old version)
+     - Cause : Missing invalidation when source records change.
+     - Fixes : Content-hash diff sync before retrieval (implemented in
+               `sync_user_rag_index`), plus manual `POST /rag/reindex`.
+
+  4. Dimension Mismatch
+     - Cause : Switching embedding model changes vector length (e.g., 256 -> 1536)
+               while pgvector column is `vector(256)`.
+     - Fixes : Include model name in hash, match `EMBEDDING_DIMENSIONS` to the
+               DB column, or migrate the column / fall back to `embedding_json`
+               (this repo handles mismatches automatically).
+
+  5. Cross-User Data Leakage
+     - Cause : Forgetting tenant filter during vector search or caching.
+     - Fixes : Enforce `WHERE user_id = :user_id` in EVERY vector store query
+               and source document loader; never persist ephemeral user inputs
+               shared across users.
+
+  6. High Latency / Token Cost
+     - Cause : Re-embedding every request or sending huge `top_k`.
+     - Fixes : Incremental SHA-256 sync, sensible `top_k` (e.g., 4-6), concise
+               chunks, and HNSW indexing in pgvector.
+
+
+================================================================================
+9. TESTING & VERIFICATION IN THIS REPOSITORY
+================================================================================
+
+Relevant automated tests in `backend/tests/test_assistant_rag_week4.py`:
+  - `test_chunking_respects_size_and_overlap`
+  - `test_local_embeddings_rank_relevant_chunk_first`
+  - `test_openai_compatible_embedding_provider_mock`
+  - `test_pgvector_store_generates_cosine_distance_query`
+  - `test_week4_sql_migration_splits_cleanly`
+  - `test_week4_endpoints_require_authentication`
+  - `test_rag_indexing_search_grounded_chat_and_isolation`
+  - `test_conversation_crud_history_streaming_and_ownership`
+  - `test_resume_improvement_guided_anti_fabrication`
+  - `test_resume_improvement_groq_structured_json`
+  - `test_assistant_handles_all_core_career_capabilities`
+  - `test_groq_usage_tracking_and_custom_model`
+  - `test_groq_invalid_json_and_schema_mismatch`
+  - `test_groq_rate_limit_and_timeout`
+  - `test_groq_streaming_events_capture_usage`
+
+
+================================================================================
+10. QUICK GLOSSARY
+================================================================================
+
+  Chunk            : A small overlapping slice of a larger source document.
+  Chunk Overlap    : Characters repeated between consecutive chunks so facts
+                     near split boundaries are not broken apart.
+  Content Hash     : SHA-256 fingerprint used to detect changes and avoid
+                     redundant re-embedding.
+  Cosine Similarity: Metric from -1 to +1 measuring directional similarity
+                     between two embedding vectors.
+  Cosine Distance  : `1 - cosine_similarity`, used by pgvector's `<=>` operator.
+  Embedding        : Fixed-length numeric vector representing text meaning/
+                     features in a shared vector space.
+  Ephemeral Chunk  : Temporary chunk scored in memory for a single request
+                     without writing to persistent storage.
+  Feature Hashing  : Deterministic trick (blake2b + bucket + sign) mapping
+                     tokens/n-grams into a fixed-size vector with no API call.
+  Grounding        : Constraining an LLM to answer strictly from retrieved
+                     factual sources instead of memory.
+  Hallucination    : Plausible-sounding statement invented by an LLM that is
+                     unsupported by the provided sources.
+  HNSW             : Hierarchical Navigable Small World graph index used by
+                     pgvector for fast approximate nearest-neighbor search.
+  L2 Normalization : Scaling a vector so its length equals 1.0.
+  pgvector         : PostgreSQL extension adding native `vector(N)` columns,
+                     distance operators (`<=>`), and vector indexes (HNSW/IVF).
+  SSE              : Server-Sent Events -- HTTP streaming protocol used to push
+                     `meta`, `delta`, and `done` events to the browser live.
+  Top-K            : The K highest-scoring chunks returned by vector search.
+
+================================================================================
+End of RAG_PIPELINE.txt
+================================================================================

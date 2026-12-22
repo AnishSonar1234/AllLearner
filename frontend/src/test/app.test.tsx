@@ -410,6 +410,201 @@ vi.mock("@/lib/career-api", () => {
     fetchRoadmaps: vi.fn(async () => ({ items: [], total: 0 })),
     updateRoadmapTask: vi.fn(),
     deleteRoadmap: vi.fn(async () => undefined),
+    fetchSkillAnalysis: vi.fn(async () => ({
+      target_role: "Frontend Developer",
+      readiness_score: 40,
+      counts: { strong: 0, intermediate: 0, beginner: 1, missing: 2, total: 3, unconfirmed: 1 },
+      skills: [
+        {
+          skill: "React",
+          importance: "core",
+          required_proficiency: "strong",
+          current_proficiency: "beginner",
+          proficiency_source: "resume_unverified",
+          user_confirmed: false,
+          needs_confirmation: true,
+          resume_mentioned: true,
+          gap_score: 70,
+          priority: "high",
+          confidence_score: 25,
+          evidence_notes: "Resume keyword only",
+          courses: [
+            {
+              id: "c1",
+              skill: "React",
+              title: "React: Learn React",
+              provider: "React Official",
+              resource_type: "docs",
+              url: "https://react.dev/learn",
+              difficulty: "beginner",
+              estimated_hours: 2,
+              is_free: true,
+              verified: true,
+              description: "Official React guide.",
+              tags: ["react"],
+            },
+          ],
+        },
+        {
+          skill: "TypeScript",
+          importance: "core",
+          required_proficiency: "strong",
+          current_proficiency: "missing",
+          proficiency_source: "missing",
+          user_confirmed: false,
+          needs_confirmation: false,
+          resume_mentioned: false,
+          gap_score: 100,
+          priority: "high",
+          confidence_score: 0,
+          evidence_notes: "",
+          courses: [],
+        },
+      ],
+      ai_analysis: {
+        missing_technical_skills: ["TypeScript"],
+        weak_areas: ["React"],
+        readiness_summary: "Confirm your React proficiency and learn TypeScript next.",
+        priority_skills: ["TypeScript", "React"],
+        recommended_projects: [],
+        contextual_recommendations: ["Confirm unverified resume skills first."],
+        mode: "deterministic",
+        model: null,
+      },
+      unverified_notice: "1 skill(s) appear in your resume or profile without confirmation.",
+      disclaimer: "Proficiency levels are never inferred from keywords alone.",
+      analyzed_at: now,
+    })),
+    fetchSkillAssessments: vi.fn(async () => ({ items: [], total: 0 })),
+    saveSkillAssessments: vi.fn(async () => ({ items: [], total: 1 })),
+    fetchPlannerCourses: vi.fn(async () => ({
+      items: [
+        {
+          id: "c1",
+          skill: "React",
+          title: "React: Learn React",
+          provider: "React Official",
+          resource_type: "docs",
+          url: "https://react.dev/learn",
+          difficulty: "beginner",
+          estimated_hours: 2,
+          is_free: true,
+          verified: true,
+          description: "Official React guide.",
+          tags: ["react"],
+        },
+      ],
+      total: 1,
+    })),
+    generateLearningRoadmap: vi.fn(),
+    fetchLatestLearningRoadmap: vi.fn(async () => ({
+      id: "lr-1",
+      target_role: "Frontend Developer",
+      title: "Frontend Developer — 2-Week Learning Plan",
+      summary: "Focused weekly plan.",
+      hours_per_week: 6,
+      duration_weeks: 2,
+      career_priorities: ["job_readiness"],
+      ai_analysis: {
+        missing_technical_skills: ["TypeScript"],
+        weak_areas: [],
+        readiness_summary: "Start with TypeScript.",
+        priority_skills: ["TypeScript"],
+        recommended_projects: [],
+        contextual_recommendations: ["Prioritize TypeScript fundamentals this week."],
+        mode: "deterministic",
+        model: null,
+      },
+      readiness_score: 40,
+      progress_pct: 0,
+      total_tasks: 1,
+      completed_tasks: 0,
+      generation_mode: "deterministic",
+      generation_model: null,
+      version: 1,
+      is_active: true,
+      status: "active",
+      modules: [
+        {
+          id: "mod-1",
+          roadmap_id: "lr-1",
+          week_number: 1,
+          order_index: 0,
+          title: "Week 1: Master TypeScript",
+          weekly_goal: "Write strongly typed React components.",
+          focus_skills: ["TypeScript"],
+          priority: "high",
+          estimated_hours: 6,
+          daily_tasks: [
+            {
+              id: "w1-d1",
+              day: "Day 1 (Mon)",
+              title: "Read TypeScript Handbook",
+              skill: "TypeScript",
+              duration_minutes: 60,
+              kind: "learn",
+              completed: false,
+              hours_spent: 0,
+              notes: "",
+            },
+          ],
+          practical_exercises: ["Convert a JS module to TS."],
+          project_milestone: "Typed component library starter.",
+          courses: [],
+          status: "not_started",
+          progress_pct: 0,
+          completed_tasks: 0,
+          total_tasks: 1,
+        },
+      ],
+      created_at: now,
+      updated_at: now,
+    })),
+    fetchLearningRoadmaps: vi.fn(async () => ({ items: [], total: 0 })),
+    regenerateLearningRoadmap: vi.fn(),
+    updatePlannerTopic: vi.fn(async () => ({
+      roadmap: {
+        id: "lr-1",
+        target_role: "Frontend Developer",
+        title: "Frontend Developer — 2-Week Learning Plan",
+        summary: "Focused weekly plan.",
+        hours_per_week: 6,
+        duration_weeks: 2,
+        career_priorities: ["job_readiness"],
+        ai_analysis: {
+          missing_technical_skills: [],
+          weak_areas: [],
+          readiness_summary: "Progressing well.",
+          priority_skills: [],
+          recommended_projects: [],
+          contextual_recommendations: ["Great job covering TypeScript!"],
+          mode: "deterministic",
+          model: null,
+        },
+        readiness_score: 55,
+        progress_pct: 100,
+        total_tasks: 1,
+        completed_tasks: 1,
+        generation_mode: "deterministic",
+        generation_model: null,
+        version: 1,
+        is_active: true,
+        status: "completed",
+        modules: [],
+        created_at: now,
+        updated_at: now,
+      },
+      updated_module_id: "mod-1",
+      updated_topic_key: "w1-d1",
+      updated_skill: "TypeScript",
+      recalculated_readiness_score: 55,
+      remaining_gaps: [],
+      promoted_skills: ["TypeScript"],
+      adjusted_module_priorities: {},
+      contextual_recommendations: ["Great job covering TypeScript!"],
+      recommendation_mode: "deterministic",
+    })),
+    deleteLearningRoadmap: vi.fn(async () => undefined),
     fetchCalendarEvents: vi.fn(async () => ({ items: [], total: 0 })),
     createCalendarEvent: vi.fn(),
     updateCalendarEvent: vi.fn(),
@@ -615,5 +810,35 @@ describe("Week 4 AI career assistant, RAG and resume improver", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Kubernetes")).toBeInTheDocument();
     expect(screen.getByText(/anti-fabrication notes/i)).toBeInTheDocument();
+  });
+});
+
+describe("Week 5 AI skill gap analyzer and dynamic learning planner", () => {
+  it("renders classified skill gaps, unverified warning, and proficiency confirmation", async () => {
+    persistSession();
+    const user = userEvent.setup();
+    await renderAt("/app/skill-gap");
+
+    expect(await screen.findByText(/1 unverified skill signal/i)).toBeInTheDocument();
+    expect(screen.getByText(/Skill Proficiency Matrix/i)).toBeInTheDocument();
+    expect(screen.getByText(/React: Learn React/i)).toBeInTheDocument();
+
+    const confirmButtons = screen.getAllByRole("button", { name: /^confirm$/i });
+    await user.click(confirmButtons[0]);
+    const careerApi = await import("@/lib/career-api");
+    expect(careerApi.saveSkillAssessments).toHaveBeenCalled();
+  });
+
+  it("renders weekly learning roadmap timeline, daily tasks, and topic completion", async () => {
+    persistSession();
+    const user = userEvent.setup();
+    await renderAt("/app/roadmap");
+
+    expect(await screen.findByText(/Week 1: Master TypeScript/i)).toBeInTheDocument();
+    expect(screen.getByText(/Read TypeScript Handbook/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Read TypeScript Handbook/i }));
+
+    expect(await screen.findByText(/Great job covering TypeScript!/i)).toBeInTheDocument();
+    expect(screen.getByText("55%")).toBeInTheDocument();
   });
 });

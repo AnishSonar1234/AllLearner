@@ -596,3 +596,219 @@ export interface JobFilters {
   source?: string;
   include_ai?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Week 5: AI Skill Gap Analyzer, Verified Courses & Dynamic Learning Planner
+// ---------------------------------------------------------------------------
+
+export type ProficiencyLevel = "strong" | "intermediate" | "beginner" | "missing";
+export type SkillSource =
+  | "user_confirmed"
+  | "assessment"
+  | "roadmap_completed"
+  | "profile_unverified"
+  | "resume_unverified"
+  | "missing";
+export type CourseResourceType = "docs" | "course" | "youtube" | "tutorial" | "project";
+export type DifficultyLevel = "beginner" | "intermediate" | "advanced";
+export type PriorityLevel = "high" | "medium" | "low";
+export type TopicStatus = "not_started" | "in_progress" | "completed";
+export type LearningRoadmapStatus = "active" | "completed" | "archived";
+
+export interface PlannerCourse {
+  id: string;
+  skill: string;
+  title: string;
+  provider: string;
+  resource_type: CourseResourceType;
+  url: string;
+  difficulty: DifficultyLevel;
+  estimated_hours: number;
+  is_free: boolean;
+  verified: boolean;
+  description: string;
+  tags: string[];
+}
+
+export interface PlannerCourseListResponse {
+  items: PlannerCourse[];
+  total: number;
+}
+
+export interface SkillAssessmentInput {
+  skill: string;
+  proficiency: ProficiencyLevel;
+  evidence_notes?: string;
+}
+
+export interface SkillAssessment {
+  id: string;
+  skill: string;
+  proficiency: ProficiencyLevel;
+  confidence_score: number;
+  source: string;
+  evidence_notes: string;
+  user_confirmed: boolean;
+  last_assessed_at: string;
+}
+
+export interface SkillAssessmentListResponse {
+  items: SkillAssessment[];
+  total: number;
+}
+
+export interface ClassifiedSkillItem {
+  skill: string;
+  importance: "core" | "advanced" | "tool";
+  required_proficiency: ProficiencyLevel;
+  current_proficiency: ProficiencyLevel;
+  proficiency_source: SkillSource;
+  user_confirmed: boolean;
+  needs_confirmation: boolean;
+  resume_mentioned: boolean;
+  gap_score: number;
+  priority: PriorityLevel;
+  confidence_score: number;
+  evidence_notes: string;
+  courses: PlannerCourse[];
+}
+
+export interface SkillClassificationCounts {
+  strong: number;
+  intermediate: number;
+  beginner: number;
+  missing: number;
+  total: number;
+  unconfirmed: number;
+}
+
+export interface AIProjectSuggestion {
+  title: string;
+  description: string;
+  skills_practiced: string[];
+  difficulty: DifficultyLevel;
+  estimated_hours: number;
+}
+
+export interface AISkillAnalysis {
+  missing_technical_skills: string[];
+  weak_areas: string[];
+  readiness_summary: string;
+  priority_skills: string[];
+  recommended_projects: AIProjectSuggestion[];
+  contextual_recommendations: string[];
+  mode: "ai" | "deterministic";
+  model?: string | null;
+}
+
+export interface SkillAnalysisResponse {
+  target_role: string;
+  target_job_id?: string | null;
+  target_job_title?: string | null;
+  readiness_score: number;
+  counts: SkillClassificationCounts;
+  skills: ClassifiedSkillItem[];
+  ai_analysis: AISkillAnalysis;
+  unverified_notice: string;
+  disclaimer: string;
+  analyzed_at: string;
+}
+
+export interface DailyTaskItem {
+  id: string;
+  day: string;
+  title: string;
+  skill: string;
+  duration_minutes: number;
+  kind: "learn" | "practice" | "project" | "review";
+  completed: boolean;
+  hours_spent: number;
+  notes: string;
+}
+
+export interface RoadmapModule {
+  id: string;
+  roadmap_id: string;
+  week_number: number;
+  order_index: number;
+  title: string;
+  weekly_goal: string;
+  focus_skills: string[];
+  priority: PriorityLevel;
+  estimated_hours: number;
+  daily_tasks: DailyTaskItem[];
+  practical_exercises: string[];
+  project_milestone: string;
+  courses: PlannerCourse[];
+  status: TopicStatus;
+  progress_pct: number;
+  completed_tasks: number;
+  total_tasks: number;
+}
+
+export interface LearningRoadmap {
+  id: string;
+  target_role: string;
+  target_job_id?: string | null;
+  title: string;
+  summary: string;
+  hours_per_week: number;
+  duration_weeks: number;
+  career_priorities: string[];
+  ai_analysis: AISkillAnalysis;
+  readiness_score: number;
+  progress_pct: number;
+  total_tasks: number;
+  completed_tasks: number;
+  generation_mode: "ai" | "deterministic";
+  generation_model?: string | null;
+  version: number;
+  is_active: boolean;
+  status: LearningRoadmapStatus;
+  modules: RoadmapModule[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LearningRoadmapListResponse {
+  items: LearningRoadmap[];
+  total: number;
+}
+
+export interface LearningRoadmapGenerateRequest {
+  target_role: string;
+  target_job_id?: string | null;
+  current_skills?: string[];
+  hours_per_week: number;
+  duration_weeks: number;
+  career_priorities: string[];
+  include_ai: boolean;
+}
+
+export interface LearningRoadmapRegenerateRequest {
+  hours_per_week?: number;
+  duration_weeks?: number;
+  career_priorities?: string[];
+  include_ai?: boolean;
+}
+
+export interface TopicProgressUpdateRequest {
+  status?: TopicStatus;
+  completed?: boolean;
+  hours_spent?: number;
+  notes?: string;
+  include_ai_recommendations?: boolean;
+}
+
+export interface DynamicTopicUpdateResponse {
+  roadmap: LearningRoadmap;
+  updated_module_id: string;
+  updated_topic_key: string;
+  updated_skill: string;
+  recalculated_readiness_score: number;
+  remaining_gaps: string[];
+  promoted_skills: string[];
+  adjusted_module_priorities: Record<string, PriorityLevel>;
+  contextual_recommendations: string[];
+  recommendation_mode: "ai" | "deterministic";
+}

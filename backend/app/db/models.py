@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -424,3 +425,225 @@ class RagDocumentChunk(TimestampMixin, Base):
     embedding_model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     embedding_dim: Mapped[int] = mapped_column(Integer, nullable=False, default=256)
     embedding_json: Mapped[list[float]] = mapped_column(JsonType, nullable=False, default=list)
+
+
+class Course(TimestampMixin, Base):
+    __tablename__ = "courses"
+    __table_args__ = (
+        CheckConstraint(
+            "resource_type IN ('docs', 'course', 'youtube', 'tutorial', 'project')",
+            name="courses_resource_type_check",
+        ),
+        CheckConstraint(
+            "difficulty IN ('beginner', 'intermediate', 'advanced')",
+            name="courses_difficulty_check",
+        ),
+        CheckConstraint(
+            "estimated_hours >= 1 AND estimated_hours <= 200",
+            name="courses_estimated_hours_check",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    skill: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    provider: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    resource_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    url: Mapped[str] = mapped_column(String(1000), nullable=False, unique=True)
+    difficulty: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="beginner", index=True
+    )
+    estimated_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    is_free: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    tags: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+
+
+class SkillAssessment(TimestampMixin, Base):
+    __tablename__ = "skill_assessments"
+    __table_args__ = (
+        UniqueConstraint("user_id", "skill", name="uq_skill_assessments_user_skill"),
+        CheckConstraint(
+            "proficiency IN ('strong', 'intermediate', 'beginner', 'missing')",
+            name="skill_assessments_proficiency_check",
+        ),
+        CheckConstraint(
+            "confidence_score >= 0 AND confidence_score <= 100",
+            name="skill_assessments_confidence_check",
+        ),
+        CheckConstraint(
+            "source IN ('user_confirmed', 'assessment', 'roadmap_completed', 'profile_unverified')",
+            name="skill_assessments_source_check",
+        ),
+        Index("ix_skill_assessments_user_prof", "user_id", "proficiency"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    skill: Mapped[str] = mapped_column(String(100), nullable=False)
+    proficiency: Mapped[str] = mapped_column(String(24), nullable=False, default="missing")
+    confidence_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="user_confirmed")
+    evidence_notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    user_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_assessed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class LearningRoadmap(TimestampMixin, Base):
+    __tablename__ = "learning_roadmaps"
+    __table_args__ = (
+        CheckConstraint(
+            "hours_per_week >= 1 AND hours_per_week <= 40",
+            name="learning_roadmaps_hours_check",
+        ),
+        CheckConstraint(
+            "duration_weeks >= 1 AND duration_weeks <= 24",
+            name="learning_roadmaps_duration_check",
+        ),
+        CheckConstraint(
+            "readiness_score >= 0 AND readiness_score <= 100",
+            name="learning_roadmaps_readiness_check",
+        ),
+        CheckConstraint(
+            "progress_pct >= 0 AND progress_pct <= 100",
+            name="learning_roadmaps_progress_check",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'completed', 'archived')",
+            name="learning_roadmaps_status_check",
+        ),
+        Index("ix_learning_roadmaps_user_active", "user_id", "is_active", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    target_role: Mapped[str] = mapped_column(String(120), nullable=False)
+    target_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("jobs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    hours_per_week: Mapped[int] = mapped_column(Integer, nullable=False, default=6)
+    duration_weeks: Mapped[int] = mapped_column(Integer, nullable=False, default=6)
+    career_priorities: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    ai_analysis: Mapped[dict] = mapped_column(JsonType, nullable=False, default=dict)
+    readiness_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    progress_pct: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    generation_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="deterministic")
+    generation_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+
+
+class RoadmapModule(TimestampMixin, Base):
+    __tablename__ = "roadmap_modules"
+    __table_args__ = (
+        UniqueConstraint("roadmap_id", "order_index", name="uq_roadmap_modules_order"),
+        CheckConstraint(
+            "priority IN ('high', 'medium', 'low')",
+            name="roadmap_modules_priority_check",
+        ),
+        CheckConstraint(
+            "status IN ('not_started', 'in_progress', 'completed')",
+            name="roadmap_modules_status_check",
+        ),
+        CheckConstraint(
+            "progress_pct >= 0 AND progress_pct <= 100",
+            name="roadmap_modules_progress_check",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    roadmap_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("learning_roadmaps.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    week_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    weekly_goal: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    focus_skills: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    priority: Mapped[str] = mapped_column(String(20), nullable=False, default="medium")
+    estimated_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=6)
+    daily_tasks: Mapped[list[dict]] = mapped_column(JsonType, nullable=False, default=list)
+    practical_exercises: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    project_milestone: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    course_ids: Mapped[list[str]] = mapped_column(JsonType, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="not_started")
+    progress_pct: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class UserProgress(TimestampMixin, Base):
+    __tablename__ = "user_progress"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "module_id",
+            "topic_key",
+            name="uq_user_progress_user_mod_topic",
+        ),
+        CheckConstraint(
+            "status IN ('not_started', 'in_progress', 'completed')",
+            name="user_progress_status_check",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    roadmap_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("learning_roadmaps.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    module_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("roadmap_modules.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    topic_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    skill: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="not_started")
+    hours_spent: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
