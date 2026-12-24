@@ -12,6 +12,7 @@ from app.api.v1 import (
     calendar,
     health,
     jobs,
+    notifications,
     planner,
     profiles,
     resumes,
@@ -31,4 +32,5 @@ api_router.include_router(planner.router)
 api_router.include_router(assistant.router)
 api_router.include_router(roadmaps.router)
 api_router.include_router(calendar.router)
+api_router.include_router(notifications.router)
 api_router.include_router(analytics.router)

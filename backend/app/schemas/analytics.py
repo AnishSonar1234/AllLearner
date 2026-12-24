@@ -24,9 +24,55 @@ class RoadmapStatsSummary(BaseModel):
     progress_pct: int = 0
 
 
+class JobsStatsSummary(BaseModel):
+    recommended_count: int = 0
+    saved_count: int = 0
+    top_match_score: int = 0
+    avg_match_score: int = 0
+
+
+class ApplicationsStatsSummary(BaseModel):
+    total: int = 0
+    saved: int = 0
+    applied: int = 0
+    interviewing: int = 0
+    selected: int = 0
+    rejected: int = 0
+    upcoming_interviews: int = 0
+    interview_rate_pct: int = 0
+
+
+class LearningHoursSummary(BaseModel):
+    total_hours: float = 0.0
+    this_week_hours: float = 0.0
+    planned_this_week_hours: float = 0.0
+    completed_sessions: int = 0
+    missed_sessions: int = 0
+    scheduled_sessions: int = 0
+
+
+class SkillCompletionSummary(BaseModel):
+    completion_pct: int = 0
+    confirmed_skills: int = 0
+    strong_skills: int = 0
+    intermediate_skills: int = 0
+    beginner_skills: int = 0
+    missing_skills: int = 0
+
+
+class WeeklyProductivityPoint(BaseModel):
+    label: str
+    start_date: date
+    completed_tasks: int = 0
+    learning_hours: float = 0.0
+    productivity_score: int = 0
+
+
 class CalendarStatsSummary(BaseModel):
     upcoming_count: int = 0
+    missed_count: int = 0
     next_event: CalendarEventOut | None = None
+    upcoming_events: list[CalendarEventOut] = Field(default_factory=list)
 
 
 class ActivityPoint(BaseModel):
@@ -55,9 +101,15 @@ class DashboardSummary(BaseModel):
     target_role: str
     resume: ResumeStatsSummary
     roadmap: RoadmapStatsSummary
+    jobs: JobsStatsSummary = Field(default_factory=JobsStatsSummary)
+    applications: ApplicationsStatsSummary = Field(default_factory=ApplicationsStatsSummary)
+    learning: LearningHoursSummary = Field(default_factory=LearningHoursSummary)
+    skill_completion: SkillCompletionSummary = Field(default_factory=SkillCompletionSummary)
     calendar: CalendarStatsSummary
     activity: list[ActivityPoint]
+    weekly_productivity: list[WeeklyProductivityPoint] = Field(default_factory=list)
     ats_trend: list[ScorePoint]
     skill_breakdown: list[SkillCategoryPoint]
+    unread_notifications: int = 0
     recommendations: list[str]
     generated_at: datetime

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { BrandMark } from "@/components/brand-mark";
 import { Sidebar } from "@/components/layout/sidebar";
+import { NotificationBell } from "@/components/notification-bell";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -75,6 +76,7 @@ export function Header() {
         </div>
 
         <div className="ml-auto flex items-center gap-1.5">
+          <NotificationBell />
           <Button
             variant="ghost"
             size="icon"

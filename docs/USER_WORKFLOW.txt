@@ -1,0 +1,51 @@
+AI CAREER COMPASS - END-TO-END USER WORKFLOW (PLAIN TEXT)
+=========================================================
+
+1. Register / Login (/register, /login)
+   - API: POST /api/v1/auth/register, POST /api/v1/auth/login, GET /api/v1/auth/me
+   - DB: users, profiles | AI/RAG: No | Output: HS256 JWT + session.
+
+2. Dashboard (/app/dashboard)
+   - API: GET /api/v1/analytics/summary, GET /api/v1/notifications
+   - DB: Aggregated live Neon queries | AI/RAG: No | Output: KPIs, charts, upcoming tasks.
+
+3–5. Resume Upload, Parsing & Extraction (/app/resume)
+   - API: POST /api/v1/resumes/analyze (magic-byte check + pypdf/python-docx)
+   - DB: resumes, resume_files | AI/RAG: No | Output: ATS score, sections, detected skills.
+
+6. ATS Analysis vs Job Description
+   - Resume page scores against target role/profile skills; JD comparison runs in /app/assistant.
+   - AI/RAG: Yes (chat path).
+
+7 & 12. Skill Gap Analysis (/app/skill-gap)
+   - API: GET /api/v1/planner/skills/analysis, GET/PUT /api/v1/planner/skills/assessments
+   - DB: skill_assessments, resumes, profiles | AI/RAG: Optional Groq | Output: Strong/Intermediate/Beginner/Missing matrix.
+
+8–9. Job Recommendations & Application Tracker (/app/jobs)
+   - API: GET /jobs/recommendations, POST /jobs/sync, POST /jobs/{id}/analyze-match, /jobs/{id}/save, /applications
+   - DB: jobs, job_match_results, saved_jobs, applications, notifications | AI/RAG: Optional Groq.
+
+10–11. AI Career Chatbot & RAG (/app/assistant)
+   - API: POST /assistant/chat, POST /assistant/chat/stream (SSE), /assistant/conversations*, /assistant/rag/*
+   - DB: chat_conversations, chat_messages, rag_document_chunks (pgvector) | AI/RAG: Yes (Groq + RAG + citations).
+
+13–14. Learning Roadmap & Verified Courses (/app/roadmap)
+   - API: POST /planner/roadmaps/generate, PATCH .../topics/{key}, POST .../regenerate, GET /planner/courses
+   - DB: learning_roadmaps, roadmap_modules, user_progress, courses (101 rows), notifications.
+
+15. Smart Calendar & AI Timetable (/app/calendar)
+   - FullCalendar v6 (Day / Week / Month / List), drag/resize reschedule, conflict checks,
+     AI Timetable Generator (Groq suggestions + deterministic validation), Recover Missed Tasks, .ics export.
+   - API: /calendar/events*, /calendar/preferences, /calendar/sessions, /calendar/timetable/*, /calendar/reminders.
+
+16. Progress Tracking & Analytics (/app/progress)
+   - API: GET /api/v1/analytics/summary
+   - Output: Resume trend, weekly productivity chart, interview funnel, skill mix.
+
+17. Profile & Account Settings (/app/settings)
+   - API: GET/PATCH /profiles/me, POST /auth/change-password, DELETE /auth/me.
+
+Incomplete / Optional Notes:
+- SMTP email sending requires SMTP_* credentials (in-app notifications work out of the box).
+- Adzuna job feed requires ADZUNA_APP_ID / ADZUNA_APP_KEY.
+- Vercel & Render/Railway cloud deployment pending (configs prepared).

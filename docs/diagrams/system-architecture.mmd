@@ -1,0 +1,60 @@
+flowchart TB
+  subgraph UserLayer["User & Browser Layer"]
+    User["Student / Job Seeker"]
+    Browser["Web Browser"]
+    User --> Browser
+  end
+
+  subgraph FrontendLayer["Frontend Layer — React 18 + TypeScript + Vite (Vercel)"]
+    Dash["Dashboard"]
+    ResumeUI["Resume Analyzer"]
+    JobsUI["Job Recommendations"]
+    ChatUI["AI Career Assistant"]
+    GapUI["Skill Gap Analyzer"]
+    RoadmapUI["Learning Roadmap"]
+    CalUI["Smart Calendar (FullCalendar v6)"]
+    ProgUI["Progress Analytics"]
+  end
+
+  subgraph BackendLayer["Backend Layer — FastAPI + Python 3.13 (Render / Railway)"]
+    Auth["Auth & JWT / Rate Limiter"]
+    Routers["API Routers (/api/v1/*)"]
+    ResumeSvc["Resume Processing (pypdf / python-docx)"]
+    JobSvc["Job Matching & Tracker Service"]
+    RagSvc["AI / RAG Service"]
+    PlannerSvc["Learning Planner Service"]
+    CalSvc["Calendar, Timetable & Notification Service"]
+    AnalyticsSvc["Analytics Aggregation Service"]
+  end
+
+  subgraph AILayer["AI & RAG Layer"]
+    Embed["Embedding Provider (local hash default / OpenAI / Ollama)"]
+    Retrieve["Cosine Retrieval (Top-K=6)"]
+    Prompt["Grounded Prompt Construction"]
+    Groq["Groq LLM API (openai/gpt-oss-120b)"]
+    Fallback["Deterministic Guided Fallback"]
+  end
+
+  subgraph DataLayer["Data Layer — Existing Neon PostgreSQL (SQLAlchemy Async)"]
+    PG["Neon PostgreSQL (23 Tables, rev 0007)"]
+    Vec["pgvector (vector(256)) + JSONB Fallback"]
+    ORM["SQLAlchemy 2.0 + asyncpg Pool"]
+  end
+
+  subgraph ExtLayer["External Integrations"]
+    JobFeeds["Remotive / Arbeitnow / Adzuna (Optional)"]
+    SMTP["SMTP Email (Optional)"]
+  end
+
+  Browser --> FrontendLayer
+  FrontendLayer -->|HTTPS REST / SSE + Bearer JWT| Auth
+  Auth --> Routers
+  Routers --> ResumeSvc & JobSvc & RagSvc & PlannerSvc & CalSvc & AnalyticsSvc
+  RagSvc --> Embed --> Retrieve --> Prompt --> Groq
+  JobSvc & PlannerSvc & CalSvc -.->|Optional structured AI| Groq
+  Groq -.->|On error / timeout / missing key| Fallback
+  ResumeSvc & JobSvc & PlannerSvc & CalSvc & AnalyticsSvc --> ORM --> PG
+  Retrieve --> Vec
+  PG --- Vec
+  JobSvc -.-> JobFeeds
+  Auth -.-> SMTP

@@ -48,3 +48,10 @@ desktop.ini
 coverage/
 playwright-report/
 test-results/
+
+# Deployment & temporary render/backup artifacts
+.vercel/
+*.bak
+*.tmp
+*.swp
+docs/images/_render_*.html

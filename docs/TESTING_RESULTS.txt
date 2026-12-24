@@ -1,0 +1,35 @@
+AI CAREER COMPASS - TESTING RESULTS (PLAIN TEXT)
+================================================
+Date: 2026-12-24
+
+SUMMARY
+-------
+- Backend pytest:      88 / 88 PASSED (7.92s, 2 non-blocking Starlette deprecation warnings)
+- Backend ruff check:  PASSED (0 errors)
+- Frontend tsc -b:     PASSED (0 errors)
+- Frontend Vitest:     17 / 17 PASSED (app.test.tsx + week6.test.tsx)
+- Frontend vite build: PASSED (dist/ built cleanly)
+- Live Neon DB check:  PASSED (2048.1 ms, rev=0007_smart_calendar_week6, pgvector=True, 23 tables, 101 courses, 12 jobs)
+- Live Groq API check: PASSED (2029.8 ms, model=openai/gpt-oss-120b, reply='OK', tokens=114)
+- Live browser E2E:    BLOCKED (no Playwright / deployed URL available)
+- Cloud deploy:        BLOCKED (no Vercel/Render/Railway CLI or credentials installed)
+
+SECURITY CHECKS
+---------------
+- SEC-01 Unauthenticated access -> 401:                      PASS
+- SEC-02 Cross-user isolation -> 404:                        PASS
+- SEC-03 Fake PDF magic-byte check -> 422:                   PASS
+- SEC-04 Sliding-window rate limiter -> 429 + Retry-After:   PASS
+- SEC-05 Security headers (nosniff, DENY, Referrer-Policy):  PASS
+- SEC-06 Secret exposure audit:                              FAIL (Advisory) - student_credentials.txt is tracked in Git
+
+AI / RAG REGRESSION TESTS
+-------------------------
+- Groq timeout / 429 / invalid JSON deterministic fallback:  PASS
+- _postprocess_reply emoji->Yes/No, 【S1】->[S1], bold fix:   PASS
+- Offline RAG retrieval eval (8 queries):                    P@1=0.625, Recall@3=0.875, MRR=0.729
+
+RECOMMENDATIONS
+---------------
+1. Remove student_credentials.txt from Git and rotate any demo passwords.
+2. Deploy frontend (Vercel) + backend (Render/Railway) per docs/deployment.md, then run browser visual QA.

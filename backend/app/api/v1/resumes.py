@@ -50,7 +50,7 @@ async def analyze(
     data = await file.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=f"File is too large. Maximum size is {settings.max_resume_size_mb} MB.",
         )
     if not data:

@@ -466,6 +466,16 @@ export type CalendarEventType =
   | "networking"
   | "other";
 
+export type CalendarEventSource = "manual" | "ai_timetable" | "roadmap" | "interview";
+export type CalendarEventStatus = "scheduled" | "completed" | "missed" | "rescheduled";
+export type StudySessionStatus =
+  | "scheduled"
+  | "completed"
+  | "missed"
+  | "rescheduled"
+  | "cancelled";
+export type WeekdayCode = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
 export interface CalendarEvent {
   id: string;
   title: string;
@@ -476,6 +486,14 @@ export interface CalendarEvent {
   event_type: CalendarEventType;
   reminder_minutes: number | null;
   completed: boolean;
+  priority?: PriorityLevel;
+  source?: CalendarEventSource;
+  roadmap_id?: string | null;
+  module_id?: string | null;
+  skill?: string;
+  timezone?: string;
+  is_locked?: boolean;
+  status?: CalendarEventStatus;
   created_at: string;
   updated_at: string;
 }
@@ -489,6 +507,12 @@ export interface CalendarEventInput {
   event_type: CalendarEventType;
   reminder_minutes?: number | null;
   completed?: boolean;
+  priority?: PriorityLevel;
+  source?: CalendarEventSource;
+  skill?: string;
+  timezone?: string;
+  is_locked?: boolean;
+  status?: CalendarEventStatus;
 }
 
 export interface CalendarEventListResponse {
@@ -524,9 +548,55 @@ export interface RoadmapStatsSummary {
   progress_pct: number;
 }
 
+export interface JobsStatsSummary {
+  recommended_count: number;
+  saved_count: number;
+  top_match_score: number;
+  avg_match_score: number;
+}
+
+export interface ApplicationsStatsSummary {
+  total: number;
+  saved: number;
+  applied: number;
+  interviewing: number;
+  selected: number;
+  rejected: number;
+  upcoming_interviews: number;
+  interview_rate_pct: number;
+}
+
+export interface LearningHoursSummary {
+  total_hours: number;
+  this_week_hours: number;
+  planned_this_week_hours: number;
+  completed_sessions: number;
+  missed_sessions: number;
+  scheduled_sessions: number;
+}
+
+export interface SkillCompletionSummary {
+  completion_pct: number;
+  confirmed_skills: number;
+  strong_skills: number;
+  intermediate_skills: number;
+  beginner_skills: number;
+  missing_skills: number;
+}
+
+export interface WeeklyProductivityPoint {
+  label: string;
+  start_date: string;
+  completed_tasks: number;
+  learning_hours: number;
+  productivity_score: number;
+}
+
 export interface CalendarStatsSummary {
   upcoming_count: number;
+  missed_count?: number;
   next_event: CalendarEvent | null;
+  upcoming_events?: CalendarEvent[];
 }
 
 export interface ActivityPoint {
@@ -555,10 +625,16 @@ export interface DashboardSummary {
   target_role: string;
   resume: ResumeStatsSummary;
   roadmap: RoadmapStatsSummary;
+  jobs?: JobsStatsSummary;
+  applications?: ApplicationsStatsSummary;
+  learning?: LearningHoursSummary;
+  skill_completion?: SkillCompletionSummary;
   calendar: CalendarStatsSummary;
   activity: ActivityPoint[];
+  weekly_productivity?: WeeklyProductivityPoint[];
   ats_trend: ScorePoint[];
   skill_breakdown: SkillCategoryPoint[];
+  unread_notifications?: number;
   recommendations: string[];
   generated_at: string;
 }
@@ -811,4 +887,143 @@ export interface DynamicTopicUpdateResponse {
   adjusted_module_priorities: Record<string, PriorityLevel>;
   contextual_recommendations: string[];
   recommendation_mode: "ai" | "deterministic";
+}
+
+// ---------------------------------------------------------------------------
+// Week 6: Smart Calendar, AI Timetable, Study Sessions, Preferences & Notifications
+// ---------------------------------------------------------------------------
+
+export interface UserPreferences {
+  user_id: string;
+  timezone: string;
+  daily_study_hours: number;
+  weekly_study_hours: number;
+  preferred_study_days: WeekdayCode[];
+  preferred_start_time: string;
+  preferred_end_time: string;
+  session_duration_minutes: number;
+  break_duration_minutes: number;
+  default_reminder_minutes: number;
+  email_notifications: boolean;
+  in_app_notifications: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserPreferencesUpdate {
+  timezone?: string;
+  daily_study_hours?: number;
+  weekly_study_hours?: number;
+  preferred_study_days?: WeekdayCode[];
+  preferred_start_time?: string;
+  preferred_end_time?: string;
+  session_duration_minutes?: number;
+  break_duration_minutes?: number;
+  default_reminder_minutes?: number;
+  email_notifications?: boolean;
+  in_app_notifications?: boolean;
+}
+
+export interface StudySession {
+  id: string;
+  calendar_event_id?: string | null;
+  roadmap_id?: string | null;
+  module_id?: string | null;
+  topic_key?: string | null;
+  title: string;
+  skill: string;
+  priority: PriorityLevel;
+  session_date: string;
+  start_time: string;
+  end_time: string;
+  timezone: string;
+  planned_minutes: number;
+  actual_minutes: number;
+  status: StudySessionStatus;
+  source: "manual" | "ai_timetable" | "roadmap";
+  notes: string;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudySessionListResponse {
+  items: StudySession[];
+  total: number;
+  total_planned_minutes: number;
+  total_actual_minutes: number;
+}
+
+export interface TimetableConflictNote {
+  task_title: string;
+  reason: string;
+}
+
+export interface TimetableGenerateRequest {
+  start_date?: string;
+  days?: number;
+  roadmap_id?: string | null;
+  include_ai?: boolean;
+  regenerate?: boolean;
+  preserve_existing?: boolean;
+  max_sessions?: number;
+}
+
+export interface TimetableGenerateResponse {
+  mode: "ai" | "deterministic";
+  model?: string | null;
+  strategy_summary: string;
+  timezone: string;
+  start_date: string;
+  end_date: string;
+  created_events: CalendarEvent[];
+  created_sessions: StudySession[];
+  skipped_tasks: TimetableConflictNote[];
+  preserved_existing_count: number;
+  total_scheduled_minutes: number;
+  roadmap_id?: string | null;
+  roadmap_title: string;
+  warnings: string[];
+}
+
+export interface RescheduleEventRequest {
+  event_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
+  allow_overlap?: boolean;
+}
+
+export interface RecoverMissedResponse {
+  recovered_events: CalendarEvent[];
+  unscheduled: TimetableConflictNote[];
+  timezone: string;
+  message: string;
+}
+
+export type NotificationType =
+  | "upcoming_task"
+  | "missed_deadline"
+  | "learning_milestone"
+  | "application_update"
+  | "system";
+
+export type NotificationSeverity = "info" | "success" | "warning" | "error";
+
+export interface NotificationItem {
+  id: string;
+  notification_type: NotificationType;
+  severity: NotificationSeverity;
+  title: string;
+  message: string;
+  action_url?: string | null;
+  metadata_json: Record<string, unknown>;
+  is_read: boolean;
+  read_at?: string | null;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[];
+  total: number;
+  unread_count: number;
 }

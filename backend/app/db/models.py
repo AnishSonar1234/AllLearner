@@ -156,6 +156,21 @@ class Roadmap(TimestampMixin, Base):
 
 class CalendarEvent(TimestampMixin, Base):
     __tablename__ = "calendar_events"
+    __table_args__ = (
+        CheckConstraint(
+            "priority IN ('high', 'medium', 'low')",
+            name="calendar_events_priority_check",
+        ),
+        CheckConstraint(
+            "source IN ('manual', 'ai_timetable', 'roadmap', 'interview')",
+            name="calendar_events_source_check",
+        ),
+        CheckConstraint(
+            "status IN ('scheduled', 'completed', 'missed', 'rescheduled')",
+            name="calendar_events_status_check",
+        ),
+        Index("ix_calendar_events_user_date_status", "user_id", "event_date", "status"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -174,6 +189,180 @@ class CalendarEvent(TimestampMixin, Base):
     event_type: Mapped[str] = mapped_column(String(32), nullable=False, default="learning")
     reminder_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    priority: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    source: Mapped[str] = mapped_column(String(24), nullable=False, default="manual")
+    roadmap_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("learning_roadmaps.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    module_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("roadmap_modules.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    skill: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    is_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
+
+
+class UserPreferences(TimestampMixin, Base):
+    __tablename__ = "user_preferences"
+    __table_args__ = (
+        CheckConstraint(
+            "daily_study_hours >= 0.5 AND daily_study_hours <= 16",
+            name="user_preferences_daily_hours_check",
+        ),
+        CheckConstraint(
+            "weekly_study_hours >= 1 AND weekly_study_hours <= 80",
+            name="user_preferences_weekly_hours_check",
+        ),
+        CheckConstraint(
+            "session_duration_minutes >= 15 AND session_duration_minutes <= 240",
+            name="user_preferences_session_dur_check",
+        ),
+        CheckConstraint(
+            "break_duration_minutes >= 0 AND break_duration_minutes <= 60",
+            name="user_preferences_break_dur_check",
+        ),
+        CheckConstraint(
+            "default_reminder_minutes >= 0 AND default_reminder_minutes <= 10080",
+            name="user_preferences_reminder_check",
+        ),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    daily_study_hours: Mapped[float] = mapped_column(Float, nullable=False, default=2.0)
+    weekly_study_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    preferred_study_days: Mapped[list[str]] = mapped_column(
+        JsonType, nullable=False, default=lambda: ["mon", "tue", "wed", "thu", "fri", "sat"]
+    )
+    preferred_start_time: Mapped[time] = mapped_column(
+        Time, nullable=False, default=lambda: time(18, 0)
+    )
+    preferred_end_time: Mapped[time] = mapped_column(
+        Time, nullable=False, default=lambda: time(21, 0)
+    )
+    session_duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    break_duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    default_reminder_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    email_notifications: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    in_app_notifications: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class StudySession(TimestampMixin, Base):
+    __tablename__ = "study_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "priority IN ('high', 'medium', 'low')",
+            name="study_sessions_priority_check",
+        ),
+        CheckConstraint(
+            "status IN ('scheduled', 'completed', 'missed', 'rescheduled', 'cancelled')",
+            name="study_sessions_status_check",
+        ),
+        CheckConstraint(
+            "source IN ('manual', 'ai_timetable', 'roadmap')",
+            name="study_sessions_source_check",
+        ),
+        CheckConstraint(
+            "planned_minutes >= 15 AND planned_minutes <= 480",
+            name="study_sessions_planned_min_check",
+        ),
+        CheckConstraint(
+            "actual_minutes >= 0 AND actual_minutes <= 720",
+            name="study_sessions_actual_min_check",
+        ),
+        CheckConstraint(
+            "end_time > start_time",
+            name="study_sessions_time_order_check",
+        ),
+        Index("ix_study_sessions_user_date", "user_id", "session_date"),
+        Index("ix_study_sessions_user_status_date", "user_id", "status", "session_date"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    calendar_event_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("calendar_events.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    roadmap_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("learning_roadmaps.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    module_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("roadmap_modules.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    topic_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    skill: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    priority: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    session_date: Mapped[date] = mapped_column(Date, nullable=False)
+    start_time: Mapped[time] = mapped_column(Time, nullable=False)
+    end_time: Mapped[time] = mapped_column(Time, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    planned_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    actual_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
+    source: Mapped[str] = mapped_column(String(24), nullable=False, default="manual")
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Notification(TimestampMixin, Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "dedupe_key", name="uq_notifications_user_dedupe"),
+        CheckConstraint(
+            "notification_type IN ('upcoming_task', 'missed_deadline', 'learning_milestone', 'application_update', 'system')",
+            name="notifications_type_check",
+        ),
+        CheckConstraint(
+            "severity IN ('info', 'success', 'warning', 'error')",
+            name="notifications_severity_check",
+        ),
+        Index("ix_notifications_user_read_created", "user_id", "is_read", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    notification_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="info")
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    action_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JsonType, nullable=False, default=dict)
+    is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Job(TimestampMixin, Base):

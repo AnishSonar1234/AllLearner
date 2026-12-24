@@ -32,6 +32,7 @@ os.environ.update(
         "GROQ_API_KEY": "",
         "CORS_ORIGINS": "http://localhost:5173",
         "FRONTEND_URL": "http://localhost:5173",
+        "RATE_LIMIT_ENABLED": "false",
     }
 )
 

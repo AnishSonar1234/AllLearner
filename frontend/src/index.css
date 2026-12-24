@@ -164,3 +164,61 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* FullCalendar theme integration (light & dark mode aware) */
+.fc {
+  --fc-border-color: hsl(var(--border));
+  --fc-page-bg-color: transparent;
+  --fc-neutral-bg-color: hsl(var(--muted) / 0.45);
+  --fc-list-event-hover-bg-color: hsl(var(--accent));
+  --fc-today-bg-color: hsl(var(--primary) / 0.07);
+  --fc-event-border-color: transparent;
+  --fc-button-bg-color: hsl(var(--secondary));
+  --fc-button-border-color: hsl(var(--border));
+  --fc-button-text-color: hsl(var(--secondary-foreground));
+  --fc-button-hover-bg-color: hsl(var(--accent));
+  --fc-button-hover-border-color: hsl(var(--border));
+  --fc-button-active-bg-color: hsl(var(--primary));
+  --fc-button-active-border-color: hsl(var(--primary));
+  font-size: 0.85rem;
+}
+
+.fc .fc-toolbar {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.fc .fc-toolbar-title {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.fc .fc-button {
+  border-radius: 0.5rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-transform: capitalize;
+  box-shadow: none !important;
+}
+
+.fc .fc-button-primary:not(:disabled).fc-button-active {
+  color: hsl(var(--primary-foreground));
+}
+
+.fc .fc-col-header-cell-cushion,
+.fc .fc-daygrid-day-number {
+  font-size: 0.78rem;
+  color: hsl(var(--foreground));
+}
+
+.fc .fc-event {
+  border-radius: 0.375rem;
+  padding: 1px 4px;
+  cursor: pointer;
+}
+
+.fc .fc-timegrid-slot-label-cushion {
+  font-size: 0.72rem;
+  color: hsl(var(--muted-foreground));
+}

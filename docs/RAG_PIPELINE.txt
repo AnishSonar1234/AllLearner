@@ -1,0 +1,56 @@
+AI CAREER COMPASS - RAG PIPELINE (PLAIN TEXT)
+=============================================
+
+IMPLEMENTATION STATUS BY STAGE
+------------------------------
+1. Data Ingestion:           IMPLEMENTED (rag_service.collect_user_career_documents)
+2. Data Extraction:          IMPLEMENTED (resume_service.extract_text; uses pypdf, NOT PyMuPDF)
+3. Chunking:                 IMPLEMENTED (paragraph -> sentence -> sliding window, 750/120 chars)
+4. Embedding Generation:     IMPLEMENTED (default: local hashed-ngram-v1-256; optional openai/ollama)
+5. Vector Storage:           IMPLEMENTED (Neon pgvector vector(256) active + json_sql fallback)
+6. Retrieval:                IMPLEMENTED (cosine similarity, TOP_K=6, min_score=0.05; NO reranker)
+7. Context Construction:     IMPLEMENTED (cited [S1]..[S6] + last 10 turns; no tiktoken pruning)
+8. Generation:               IMPLEMENTED (Groq openai/gpt-oss-120b, max_tokens=1500, guided fallback)
+9. Response Delivery:        IMPLEMENTED (REST JSON + SSE streaming + source cards in UI)
+10. Automated Online Evals:  PARTIALLY IMPLEMENTED (manual/offline evals; no CI LLM judge)
+
+DETAILS
+-------
+1. Ingested user-scoped sources (all filtered by user_id):
+   profile, resume, resume_analysis, skill_gap, roadmap (legacy), job_match (top 8),
+   saved_job (top 10), application (top 15), skill_assessment (Week 5/6),
+   learning_roadmap (Week 5/6), calendar (upcoming 10 events), ephemeral job_description.
+   Third-party web/PDF knowledge base: NOT IMPLEMENTED.
+
+2. Extraction:
+   PDF (%PDF- magic byte check + pypdf), DOCX (PK ZIP header + python-docx), TXT/MD (UTF-8/Latin-1).
+   Null-byte cleanup, 80,000 char cap, rejects <40 char documents with HTTP 422.
+
+3. Chunking:
+   chunk_size=750, chunk_overlap=120. Preserves paragraph/sentence boundaries.
+
+4. Embeddings:
+   Independent of Groq. Default LocalHashEmbeddingProvider (blake2b signed feature hashing,
+   stemmed unigrams, concept expansions, char 4-grams, word bigrams, L2 norm, 256 dims).
+   Fallback to local on any external EmbeddingError. Incremental SHA-256 content_hash skipping.
+
+5. Vector Store:
+   Table public.rag_document_chunks in existing Neon PostgreSQL database.
+   PgVectorStore uses native vector(256) cosine distance (<=>).
+   SqlAlchemyJsonVectorStore fallback stores embedding_json JSONB for SQLite/non-pgvector.
+
+6. Retrieval:
+   Top-K=6, min_score=0.05 (falls back to top-3 if user has chunks but none cross threshold).
+   Cross-encoder reranking: NOT IMPLEMENTED.
+
+7. Generation & Post-Processing:
+   GroqService (openai/gpt-oss-120b), temperature=0.25, max_tokens=1500 (raised from 900).
+   _postprocess_reply converts status emojis (check/cross/warning) to Yes/No/Warning,
+   normalizes 【S1】 and [ S1 ] to [S1], and fixes multiline/table-cell bold stripping.
+   Degrades cleanly to _guided_reply() on missing key, timeout, 429, or API failure.
+
+8. Known Limitations:
+   - Local hash embeddings have weaker semantic recall on paraphrased queries than neural embeddings.
+   - No reranking stage.
+   - Reasoning model (openai/gpt-oss-120b) needs headroom in max_tokens.
+   - Offline eval (8 queries): P@1=0.625, Recall@3=0.875, MRR=0.729, avg latency=3.07ms.

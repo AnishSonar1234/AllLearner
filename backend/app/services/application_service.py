@@ -19,6 +19,7 @@ from app.services.job_matching_service import (
     score_job_hybrid,
 )
 from app.services.job_providers import CuratedJobProvider, upsert_jobs
+from app.services.notification_service import create_notification
 from app.services.profile_service import get_or_create_profile
 
 logger = logging.getLogger(__name__)
@@ -346,7 +347,9 @@ async def upsert_application(
             interview_date=interview_date,
         )
         session.add(app)
+        status_changed = True
     else:
+        status_changed = existing.status != status
         existing.status = status
         if notes is not None:
             existing.notes = notes.strip()
@@ -357,6 +360,22 @@ async def upsert_application(
         if interview_date is not None:
             existing.interview_date = interview_date
         app = existing
+
+    if status_changed:
+        severity = (
+            "success" if status in {"selected", "interviewing"} else "info"
+        )
+        await create_notification(
+            session,
+            user_id=user.id,
+            notification_type="application_update",
+            severity=severity,
+            title=f"Application {status}: {job.title}"[:160],
+            message=f"Your application at {job.company} is now marked '{status}'.",
+            action_url="/app/jobs",
+            dedupe_key=None,
+            metadata={"job_id": str(job.id), "status": status},
+        )
 
     await session.commit()
     await session.refresh(app)
@@ -409,6 +428,7 @@ async def update_application_by_id(
         return None
     app, job = row
 
+    prev_status = app.status
     if status is not None:
         app.status = status
         if status in {"applied", "interviewing", "selected"} and app.applied_at is None and applied_at is None:
@@ -421,6 +441,20 @@ async def update_application_by_id(
         app.interview_date = None
     elif interview_date is not None:
         app.interview_date = interview_date
+
+    if status is not None and status != prev_status:
+        severity = "success" if status in {"selected", "interviewing"} else "info"
+        await create_notification(
+            session,
+            user_id=user_id,
+            notification_type="application_update",
+            severity=severity,
+            title=f"Application {status}: {job.title}"[:160],
+            message=f"Updated {job.company} application status from '{prev_status}' to '{status}'.",
+            action_url="/app/jobs",
+            dedupe_key=None,
+            metadata={"application_id": str(app.id), "status": status},
+        )
 
     await session.commit()
     await session.refresh(app)

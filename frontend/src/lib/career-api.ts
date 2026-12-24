@@ -31,11 +31,15 @@ import type {
   LearningRoadmapGenerateRequest,
   LearningRoadmapListResponse,
   LearningRoadmapRegenerateRequest,
+  NotificationItem,
+  NotificationListResponse,
   PlannerCourseListResponse,
   Profile,
   ProfileUpdate,
   RagReindexResponse,
   RagStatusResponse,
+  RecoverMissedResponse,
+  RescheduleEventRequest,
   ResumeAnalyzeResponse,
   ResumeHistoryResponse,
   ResumeImproveRequest,
@@ -51,8 +55,13 @@ import type {
   SkillAssessmentListResponse,
   SkillGapResponse,
   SourceReference,
+  StudySessionListResponse,
+  TimetableGenerateRequest,
+  TimetableGenerateResponse,
   TokenUsage,
   TopicProgressUpdateRequest,
+  UserPreferences,
+  UserPreferencesUpdate,
 } from "@/types";
 
 export async function fetchHealth(): Promise<HealthResponse> {
@@ -647,4 +656,109 @@ export async function updatePlannerTopic(
 
 export async function deleteLearningRoadmap(roadmapId: string): Promise<void> {
   await api.delete(`/planner/roadmaps/${encodeURIComponent(roadmapId)}`);
+}
+
+// ---------------------------------------------------------------------------
+// Week 6: Smart Calendar, AI Timetable, Preferences, Sessions & Notifications
+// ---------------------------------------------------------------------------
+
+export async function createCalendarEventChecked(
+  payload: CalendarEventInput,
+  checkConflicts = true,
+): Promise<CalendarEvent> {
+  const { data } = await api.post<CalendarEvent>("/calendar/events", payload, {
+    params: { check_conflicts: checkConflicts },
+  });
+  return data;
+}
+
+export async function rescheduleCalendarEvent(
+  eventId: string,
+  payload: RescheduleEventRequest,
+): Promise<CalendarEvent> {
+  const { data } = await api.post<CalendarEvent>(
+    `/calendar/events/${encodeURIComponent(eventId)}/reschedule`,
+    payload,
+  );
+  return data;
+}
+
+export async function fetchCalendarPreferences(): Promise<UserPreferences> {
+  const { data } = await api.get<UserPreferences>("/calendar/preferences");
+  return data;
+}
+
+export async function saveCalendarPreferences(
+  payload: UserPreferencesUpdate,
+): Promise<UserPreferences> {
+  const { data } = await api.put<UserPreferences>("/calendar/preferences", payload);
+  return data;
+}
+
+export async function fetchStudySessions(params?: {
+  start?: string;
+  end?: string;
+  status?: string;
+}): Promise<StudySessionListResponse> {
+  const { data } = await api.get<StudySessionListResponse>("/calendar/sessions", {
+    params,
+  });
+  return data;
+}
+
+export async function generateAiTimetable(
+  payload: TimetableGenerateRequest,
+): Promise<TimetableGenerateResponse> {
+  const { data } = await api.post<TimetableGenerateResponse>(
+    "/calendar/timetable/generate",
+    payload,
+    { timeout: 60000 },
+  );
+  return data;
+}
+
+export async function recoverMissedTasks(payload?: {
+  start_date?: string;
+  days?: number;
+}): Promise<RecoverMissedResponse> {
+  const { data } = await api.post<RecoverMissedResponse>(
+    "/calendar/timetable/recover-missed",
+    payload ?? { days: 7 },
+  );
+  return data;
+}
+
+export async function fetchNotifications(params?: {
+  unread_only?: boolean;
+  limit?: number;
+  sync?: boolean;
+}): Promise<NotificationListResponse> {
+  const { data } = await api.get<NotificationListResponse>("/notifications", {
+    params: {
+      unread_only: params?.unread_only || undefined,
+      limit: params?.limit ?? 30,
+      sync: params?.sync ?? true,
+    },
+  });
+  return data;
+}
+
+export async function markNotificationRead(
+  notificationId: string,
+  isRead = true,
+): Promise<NotificationItem> {
+  const { data } = await api.patch<NotificationItem>(
+    `/notifications/${encodeURIComponent(notificationId)}/read`,
+    null,
+    { params: { is_read: isRead } },
+  );
+  return data;
+}
+
+export async function markAllNotificationsRead(): Promise<void> {
+  await api.post("/notifications/read-all");
+}
+
+export async function deleteNotificationItem(notificationId: string): Promise<void> {
+  await api.delete(`/notifications/${encodeURIComponent(notificationId)}`);
 }

@@ -61,9 +61,23 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     smtp_use_ssl: bool = False
 
-    # Database
+    # Database & Neon connection pooling
     database_url: str | None = None
     auto_create_tables: bool = False
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+    db_pool_recycle_seconds: int = 1800
+    db_pool_timeout_seconds: int = 30
+    # Disable asyncpg prepared-statement cache when using Neon/PgBouncer transaction pooling.
+    db_statement_cache_size: int = 0
+
+    # Production logging & rate limiting
+    log_json: bool = False
+    rate_limit_enabled: bool = True
+    rate_limit_general_per_minute: int = 180
+    rate_limit_auth_per_minute: int = 30
+    rate_limit_ai_per_minute: int = 25
+    rate_limit_upload_per_minute: int = 15
 
     # AI assistant & job analysis (optional, Groq OpenAI-compatible API)
     groq_api_key: str | None = None

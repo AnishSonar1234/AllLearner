@@ -1,0 +1,30 @@
+AI CAREER COMPASS - AI & RAG EVALUATION REPORT (PLAIN TEXT)
+=============================================================
+Date: 2026-12-24
+
+1. OFFLINE RAG RETRIEVAL EVAL (LocalHashEmbeddingProvider, 256 dims, 8 docs, 8 queries)
+   - Precision@1:        0.625 (5/8)
+   - Recall@3 / Hit@3:   0.875 (7/8)
+   - MRR:                0.729
+   - Avg Latency:        3.07 ms (in-memory, excludes Neon round-trip)
+   - Missed query:       "What projects did I build on my resume?" (resume_analysis outranked resume)
+
+2. RESUME EXTRACTION & ATS EVAL (3 synthetic resumes)
+   - Contact Field Accuracy:  1.000 (9/9)
+   - Avg Skill Recall:        1.000 (18/18)
+   - ATS Determinism Rate:    1.000 (3/3)
+
+3. LIVE STUDENT-PERSPECTIVE LLM EVAL (prior run, LLM_EVAL_REPORT.md, 23 scenarios)
+   - Strong PASS: 15 | Minor PASS: 6 | WARN: 2 | Critical data leaks/hallucinated URLs: 0
+   - Fixes applied in this audit: bold regex, emoji->Yes/No, max_tokens 900->1500,
+     citation normalization 【S1】->[S1], prompt tightening, planner timeouts/tokens.
+
+4. LIVE GROQ CONNECTIVITY PROBE (2026-12-24)
+   - Model: openai/gpt-oss-120b | Latency: 2029.8 ms | Reply: 'OK' | Tokens: 114
+   - Note: max_tokens=32 returned empty content due to reasoning-token overhead.
+
+5. NOT YET MEASURED
+   - Job recommendation relevance (nDCG/P@K): no human-labeled relevance dataset yet.
+   - Skill extraction precision on noisy real-world resumes.
+   - Production JSON/schema validity rate over large request samples.
+   - Full live 23-case re-run after final-audit prompt/postprocess fixes.

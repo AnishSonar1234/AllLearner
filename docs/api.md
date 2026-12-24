@@ -708,6 +708,34 @@ All endpoints require a valid bearer token and strictly isolate data by `user_id
 
 ---
 
+## Smart Calendar, AI Timetable, Preferences & Notifications (Week 6)
+
+All endpoints require a valid bearer token and enforce strict `user_id` ownership checks.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/calendar/events` | List events with optional `start`, `end`, and `status` filters. |
+| `POST` | `/calendar/events` | Create an event with deterministic overlap checking (`409` on conflict unless `check_conflicts=false`). |
+| `PATCH` | `/calendar/events/{id}` | Edit, complete, lock, or update status (synchronizes linked `study_sessions`). |
+| `POST` | `/calendar/events/{id}/reschedule` | Reschedule/drag-drop with deterministic conflict validation (`409` on overlap). |
+| `DELETE` | `/calendar/events/{id}` | Delete an event owned by the user. |
+| `GET` / `PUT` | `/calendar/preferences` | Read or update IANA timezone, daily/weekly study hours, preferred days/window, session/break length, and reminders. |
+| `GET` / `POST` / `PATCH` | `/calendar/sessions` | List, create (conflict-checked), and update linked study sessions. |
+| `POST` | `/calendar/timetable/generate` | Generate a conflict-free study timetable from roadmap, skill priorities, preferences, deadlines & existing events (Groq-assisted with deterministic fallback). |
+| `POST` | `/calendar/timetable/recover-missed` | Reschedule overdue/missed tasks into the next conflict-free slots. |
+| `GET` | `/calendar/reminders` | Timezone-aware upcoming reminders. |
+| `GET` | `/calendar/events/export.ics` | Download iCalendar (`.ics`) export. |
+| `GET` | `/notifications` | List in-app notifications (auto-syncs upcoming tasks & missed deadlines when `sync=true`). |
+| `POST` | `/notifications/sync` | Trigger upcoming/missed deadline notification sync. |
+| `POST` | `/notifications/read-all` | Mark all notifications as read. |
+| `PATCH` | `/notifications/{id}/read` | Mark a single notification read/unread. |
+| `DELETE` | `/notifications/{id}` | Delete a notification. |
+| `GET` | `/health/ready` | Readiness probe returning `200` only when DB is connected and auth is configured (`503` otherwise). |
+
+Rate limits return `429 Too Many Requests` with `Retry-After` and `X-RateLimit-*` headers.
+
+---
+
 ## Typical client flow
 
 ```text

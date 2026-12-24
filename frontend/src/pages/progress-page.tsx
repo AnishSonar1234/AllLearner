@@ -283,6 +283,114 @@ export function ProgressPage() {
         </Card>
       </div>
 
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          title="Applications"
+          value={summary.applications?.total ?? 0}
+          description={
+            summary.applications
+              ? `${summary.applications.applied} applied · ${summary.applications.interviewing} interviewing`
+              : "No applications tracked."
+          }
+          icon={Target}
+          tone="primary"
+          href="/app/jobs"
+        />
+        <StatCard
+          title="Learning hours"
+          value={`${summary.learning?.total_hours ?? 0}h`}
+          description={`${summary.learning?.completed_sessions ?? 0} completed · ${summary.learning?.missed_sessions ?? 0} missed`}
+          icon={CalendarClock}
+          tone="emerald"
+          href="/app/calendar"
+        />
+        <StatCard
+          title="Recommended jobs"
+          value={summary.jobs?.recommended_count ?? 0}
+          description={
+            summary.jobs?.avg_match_score
+              ? `Avg match ${summary.jobs.avg_match_score}% · Top ${summary.jobs.top_match_score}%`
+              : "Browse matched jobs."
+          }
+          icon={BarChart3}
+          tone="violet"
+          href="/app/jobs"
+        />
+        <StatCard
+          title="Skill completion"
+          value={`${summary.skill_completion?.completion_pct ?? summary.roadmap.progress_pct}%`}
+          description={
+            summary.skill_completion
+              ? `${summary.skill_completion.strong_skills} strong · ${summary.skill_completion.missing_skills} missing`
+              : "Assess your skills."
+          }
+          icon={TrendingUp}
+          tone="amber"
+          href="/app/skill-gap"
+        />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Weekly productivity</CardTitle>
+            <CardDescription>Completed tasks and learning hours over the last six weeks.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {summary.weekly_productivity?.some((p) => p.completed_tasks > 0 || p.learning_hours > 0) ? (
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={summary.weekly_productivity} margin={{ left: -20, right: 8, top: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" className="stroke-border" vertical={false} />
+                    <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} />
+                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} fontSize={11} width={32} />
+                    <Tooltip contentStyle={tooltipStyle} />
+                    <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
+                    <Bar dataKey="completed_tasks" name="Completed tasks" fill={COLORS.events} radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="learning_hours" name="Learning hours" fill={COLORS.resumes} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg border border-dashed text-center">
+                <TrendingUp className="h-8 w-8 text-muted-foreground/50" />
+                <p className="text-sm font-medium">No completed sessions yet</p>
+                <p className="max-w-sm text-xs text-muted-foreground">
+                  Complete calendar tasks or roadmap topics to build your productivity trend.
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Interview funnel</CardTitle>
+            <CardDescription>Real-time status breakdown from your application tracker.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {[
+              { label: "Saved", value: summary.applications?.saved ?? 0 },
+              { label: "Applied", value: summary.applications?.applied ?? 0 },
+              { label: "Interviewing", value: summary.applications?.interviewing ?? 0 },
+              { label: "Selected", value: summary.applications?.selected ?? 0 },
+              { label: "Rejected", value: summary.applications?.rejected ?? 0 },
+            ].map((stage) => {
+              const total = Math.max(1, summary.applications?.total ?? 1);
+              return (
+                <div key={stage.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-sm">
+                    <span>{stage.label}</span>
+                    <span className="font-semibold">{stage.value}</span>
+                  </div>
+                  <Progress value={(stage.value / total) * 100} />
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      </div>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>

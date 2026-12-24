@@ -47,6 +47,7 @@ from app.schemas.planner import (
     TopicProgressUpdateRequest,
 )
 from app.services.groq_service import GroqService, GroqServiceError
+from app.services.notification_service import create_notification
 from app.services.skill_service import RoleNotFoundError, find_role
 
 logger = logging.getLogger(__name__)
@@ -185,9 +186,11 @@ def _courses_for_skill_map(courses: list[Course]) -> dict[str, list[Course]]:
         mapping.setdefault(course.skill.lower(), []).append(course)
         for tag in course.tags or []:
             tag_low = str(tag).lower()
-            if tag_low not in {course.skill.lower(), "docs", "course", "youtube", "tutorial", "project", "free", "practice"}:
-                if course not in mapping.get(tag_low, []):
-                    mapping.setdefault(tag_low, []).append(course)
+            if (
+                tag_low not in {course.skill.lower(), "docs", "course", "youtube", "tutorial", "project", "free", "practice"}
+                and course not in mapping.get(tag_low, [])
+            ):
+                mapping.setdefault(tag_low, []).append(course)
     return mapping
 
 
@@ -470,7 +473,8 @@ async def _run_groq_skill_analysis(
             messages,
             GroqSkillAnalysisPayload,
             temperature=0.25,
-            max_tokens=900,
+            max_tokens=1400,
+            timeout=40.0,
         )
         data = result.data
         return AISkillAnalysis(
@@ -1315,7 +1319,7 @@ async def _contextual_adaptation_tips(
     groq = GroqService(settings, client_factory=httpx.AsyncClient)
     try:
         res = await groq.structured_completion_with_usage(
-            messages, GroqContextualTipPayload, temperature=0.3, max_tokens=300, timeout=15.0
+            messages, GroqContextualTipPayload, temperature=0.3, max_tokens=500, timeout=25.0
         )
         return res.data.contextual_recommendations, "ai"
     except (GroqServiceError, Exception):  # noqa: BLE001
@@ -1416,9 +1420,14 @@ async def update_topic_progress_and_adapt(
 
     # Check if completing this topic covered all scheduled tasks for its skill.
     promoted_skills: list[str] = []
-    if resolved_status == "completed" and updated_skill:
-        if await _promote_skill_if_covered(session, user_id=user_id, skill=updated_skill, modules=list(modules)):
-            promoted_skills.append(_canonical_name(updated_skill))
+    if (
+        resolved_status == "completed"
+        and updated_skill
+        and await _promote_skill_if_covered(
+            session, user_id=user_id, skill=updated_skill, modules=list(modules)
+        )
+    ):
+        promoted_skills.append(_canonical_name(updated_skill))
 
     await session.flush()
 
@@ -1471,6 +1480,46 @@ async def update_topic_progress_and_adapt(
     ai_dict = dict(roadmap.ai_analysis or {})
     ai_dict["contextual_recommendations"] = tips
     roadmap.ai_analysis = ai_dict
+
+    if target_mod.status == "completed":
+        await create_notification(
+            session,
+            user_id=user_id,
+            notification_type="learning_milestone",
+            severity="success",
+            title=f"Module completed: {target_mod.title}"[:160],
+            message=(
+                f"Week {target_mod.week_number} complete. Roadmap progress is now "
+                f"{roadmap.progress_pct}% (readiness {roadmap.readiness_score}%)."
+            ),
+            action_url="/app/roadmap",
+            dedupe_key=f"module_done:{target_mod.id}",
+            metadata={"roadmap_id": str(roadmap.id), "module_id": str(target_mod.id)},
+        )
+    if roadmap.status == "completed":
+        await create_notification(
+            session,
+            user_id=user_id,
+            notification_type="learning_milestone",
+            severity="success",
+            title=f"Roadmap completed: {roadmap.target_role}"[:160],
+            message="All scheduled modules are complete! Update your skills or generate your next plan.",
+            action_url="/app/roadmap",
+            dedupe_key=f"roadmap_done:{roadmap.id}",
+            metadata={"roadmap_id": str(roadmap.id)},
+        )
+    for promoted in promoted_skills:
+        await create_notification(
+            session,
+            user_id=user_id,
+            notification_type="learning_milestone",
+            severity="info",
+            title=f"Skill milestone: {promoted}"[:160],
+            message=f"All scheduled tasks for {promoted} are done. Confirm your new proficiency level.",
+            action_url="/app/skill-gap",
+            dedupe_key=f"skill_promoted:{roadmap.id}:{promoted.lower()}",
+            metadata={"skill": promoted},
+        )
 
     await session.commit()
     await session.refresh(roadmap)

@@ -65,9 +65,17 @@ def extract_text(filename: str, content_type: str, data: bytes) -> str:
 
     try:
         if suffix == ".pdf" or "pdf" in content_type:
+            if not data.lstrip()[:5].startswith(b"%PDF-"):
+                raise ResumeExtractionError(
+                    "Invalid PDF file header. Upload a real text-based PDF resume."
+                )
             reader = PdfReader(io.BytesIO(data))
             text = "\n".join(page.extract_text() or "" for page in reader.pages)
         elif suffix == ".docx" or "wordprocessingml" in content_type:
+            if not data[:4].startswith(b"PK\x03\x04"):
+                raise ResumeExtractionError(
+                    "Invalid DOCX file header. Upload a valid Word (.docx) resume."
+                )
             document = Document(io.BytesIO(data))
             text = "\n".join(paragraph.text for paragraph in document.paragraphs)
         elif suffix in {".txt", ".md"} or content_type.startswith("text/"):

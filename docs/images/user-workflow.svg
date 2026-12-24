@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 840" width="1400" height="840" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <pattern id="grid3" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#CBD5E1" opacity="0.55"/>
+    </pattern>
+    <filter id="shadow3" x="-4%" y="-4%" width="108%" height="114%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="wBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="wOrange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#EA580C"/>
+    </marker>
+    <marker id="wPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+    <marker id="wGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="wSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1400" height="840" fill="#F8FAFC"/>
+  <rect width="1400" height="840" fill="url(#grid3)"/>
+
+  <!-- Header -->
+  <rect x="32" y="24" width="1336" height="74" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5" filter="url(#shadow3)"/>
+  <rect x="32" y="24" width="8" height="74" rx="4" fill="#059669"/>
+  <text x="58" y="56" font-size="23" font-weight="700" fill="#0F172A">AI Career Compass — Personalized Career Journey (User Workflow)</text>
+  <text x="58" y="80" font-size="13" fill="#475569">End-to-end 2–3 minute interview walkthrough from sign-up through resume ATS, jobs, RAG assistant, roadmap, calendar &amp; analytics</text>
+
+  <!-- Phase Band Labels -->
+  <rect x="32" y="118" width="1336" height="122" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.3"/>
+  <text x="50" y="138" font-size="10.5" font-weight="700" fill="#1E40AF" letter-spacing="0.6">PHASE 1 · ONBOARDING &amp; RESUME INTELLIGENCE</text>
+
+  <!-- Row 1 Nodes -->
+  <g transform="translate(52, 152)" font-size="11.5" font-weight="700" fill="#0F172A">
+    <!-- Start -->
+    <rect x="0" y="16" width="90" height="44" rx="22" fill="#0F172A"/>
+    <text x="45" y="42" fill="#FFFFFF" text-anchor="middle" font-size="12">START</text>
+
+    <line x1="90" y1="38" x2="118" y2="38" stroke="#2563EB" stroke-width="2.2" marker-end="url(#wBlue)"/>
+
+    <rect x="122" y="0" width="176" height="76" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5" filter="url(#shadow3)"/>
+    <text x="210" y="29" text-anchor="middle">Register / Login</text>
+    <text x="210" y="48" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Argon2id + HS256 JWT</text>
+    <text x="210" y="63" font-size="9.5" font-weight="500" fill="#1D4ED8" text-anchor="middle">/register · /login</text>
+
+    <line x1="298" y1="38" x2="326" y2="38" stroke="#2563EB" stroke-width="2.2" marker-end="url(#wBlue)"/>
+
+    <rect x="330" y="0" width="166" height="76" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5" filter="url(#shadow3)"/>
+    <text x="413" y="29" text-anchor="middle">Dashboard</text>
+    <text x="413" y="48" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Live Neon KPIs &amp; Tasks</text>
+    <text x="413" y="63" font-size="9.5" font-weight="500" fill="#1D4ED8" text-anchor="middle">/app/dashboard</text>
+
+    <line x1="496" y1="38" x2="524" y2="38" stroke="#2563EB" stroke-width="2.2" marker-end="url(#wBlue)"/>
+
+    <rect x="528" y="0" width="172" height="76" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.5" filter="url(#shadow3)"/>
+    <text x="614" y="29" text-anchor="middle">Upload Resume</text>
+    <text x="614" y="48" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">PDF · DOCX · TXT · MD</text>
+    <text x="614" y="63" font-size="9.5" font-weight="500" fill="#C2410C" text-anchor="middle">Magic-byte check</text>
+
+    <line x1="700" y1="38" x2="728" y2="38" stroke="#EA580C" stroke-width="2.2" marker-end="url(#wOrange)"/>
+
+    <rect x="732" y="0" width="184" height="76" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.5" filter="url(#shadow3)"/>
+    <text x="824" y="29" text-anchor="middle">Parse &amp; Extract Profile</text>
+    <text x="824" y="48" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">pypdf / python-docx</text>
+    <text x="824" y="63" font-size="9.5" font-weight="500" fill="#C2410C" text-anchor="middle">Contact · Sections · Skills</text>
+
+    <line x1="916" y1="38" x2="944" y2="38" stroke="#EA580C" stroke-width="2.2" marker-end="url(#wOrange)"/>
+
+    <rect x="948" y="0" width="164" height="76" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5" filter="url(#shadow3)"/>
+    <text x="1030" y="29" text-anchor="middle">Target Role / JD</text>
+    <text x="1030" y="48" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Profile + Job Context</text>
+    <text x="1030" y="63" font-size="9.5" font-weight="500" fill="#1D4ED8" text-anchor="middle">Settings / Assistant</text>
+
+    <line x1="1112" y1="38" x2="1140" y2="38" stroke="#EA580C" stroke-width="2.2" marker-end="url(#wOrange)"/>
+
+    <rect x="1144" y="0" width="152" height="76" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.8" filter="url(#shadow3)"/>
+    <text x="1220" y="29" text-anchor="middle" fill="#9A3412">ATS Analysis</text>
+    <text x="1220" y="48" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">0–100 Score &amp; Grade</text>
+    <text x="1220" y="63" font-size="9.5" font-weight="600" fill="#C2410C" text-anchor="middle">Matched + Missing</text>
+  </g>
+
+  <!-- Connector Phase 1 -> Phase 2 -->
+  <path d="M 1272 228 L 1272 260 L 154 260 L 154 302" fill="none" stroke="#7C3AED" stroke-width="2.2" marker-end="url(#wPurple)"/>
+
+  <!-- PHASE 2: OPPORTUNITIES, AI ASSISTANT & SKILL PLANNING -->
+  <rect x="32" y="274" width="1336" height="176" rx="12" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.3"/>
+  <text x="50" y="294" font-size="10.5" font-weight="700" fill="#5B21B6" letter-spacing="0.6">PHASE 2 · THREE PARALLEL GROWTH TRACKS (JOBS · RAG ASSISTANT · SKILL ROADMAP)</text>
+
+  <!-- Track A: Jobs -->
+  <g transform="translate(52, 306)" font-size="11.5" font-weight="700" fill="#0F172A">
+    <rect x="0" y="0" width="204" height="60" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.5" filter="url(#shadow3)"/>
+    <text x="102" y="26" text-anchor="middle">Job Recommendations</text>
+    <text x="102" y="44" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Hybrid Match + Curated/Live</text>
+
+    <line x1="204" y1="30" x2="232" y2="30" stroke="#EA580C" stroke-width="2" marker-end="url(#wOrange)"/>
+
+    <rect x="236" y="0" width="212" height="60" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="1.5" filter="url(#shadow3)"/>
+    <text x="342" y="26" text-anchor="middle">Save &amp; Track Applications</text>
+    <text x="342" y="44" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Status Alerts → Notifications</text>
+  </g>
+
+  <!-- Track B: AI Assistant -->
+  <g transform="translate(52, 376)" font-size="11.5" font-weight="700" fill="#0F172A">
+    <rect x="0" y="0" width="224" height="60" rx="10" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.7" filter="url(#shadow3)"/>
+    <text x="112" y="26" text-anchor="middle" fill="#5B21B6">AI Career Assistant</text>
+    <text x="112" y="44" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">RAG [S1] Citations · SSE Stream</text>
+
+    <line x1="224" y1="30" x2="252" y2="30" stroke="#7C3AED" stroke-width="2" marker-end="url(#wPurple)"/>
+
+    <rect x="256" y="0" width="192" height="60" rx="10" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.5" filter="url(#shadow3)"/>
+    <text x="352" y="26" text-anchor="middle">Resume Improver</text>
+    <text x="352" y="44" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Zero-fabrication Rewrites</text>
+  </g>
+
+  <!-- Track C: Skill Gaps -> Roadmap -> Courses -->
+  <g transform="translate(556, 326)" font-size="11.5" font-weight="700" fill="#0F172A">
+    <rect x="0" y="0" width="226" height="84" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.6" filter="url(#shadow3)"/>
+    <text x="113" y="28" text-anchor="middle">Skill Gap Analysis</text>
+    <text x="113" y="46" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Strong · Interm. · Beg. · Missing</text>
+    <text x="113" y="64" font-size="9.5" font-weight="600" fill="#C2410C" text-anchor="middle">User confirms proficiency</text>
+
+    <line x1="226" y1="42" x2="262" y2="42" stroke="#7C3AED" stroke-width="2.2" marker-end="url(#wPurple)"/>
+
+    <rect x="266" y="0" width="234" height="84" rx="10" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.6" filter="url(#shadow3)"/>
+    <text x="383" y="28" text-anchor="middle" fill="#5B21B6">Learning Roadmap</text>
+    <text x="383" y="46" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Groq + Deterministic Scoring</text>
+    <text x="383" y="64" font-size="9.5" font-weight="600" fill="#6D28D9" text-anchor="middle">Dynamic Priority Adaptation</text>
+
+    <line x1="500" y1="42" x2="536" y2="42" stroke="#059669" stroke-width="2.2" marker-end="url(#wGreen)"/>
+
+    <rect x="540" y="0" width="252" height="84" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="1.6" filter="url(#shadow3)"/>
+    <text x="666" y="28" text-anchor="middle" fill="#065F46">Verified Courses &amp; Resources</text>
+    <text x="666" y="46" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">101 Seeded Official HTTPS Links</text>
+    <text x="666" y="64" font-size="9.5" font-weight="600" fill="#047857" text-anchor="middle">Docs · Courses · YT · Projects</text>
+  </g>
+
+  <!-- Vertical connector Track B -> Track C -->
+  <line x1="500" y1="368" x2="552" y2="368" stroke="#7C3AED" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#wPurple)"/>
+
+  <!-- PHASE 3: EXECUTION, SMART CALENDAR & ANALYTICS -->
+  <rect x="32" y="486" width="1336" height="146" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.3"/>
+  <text x="50" y="506" font-size="10.5" font-weight="700" fill="#065F46" letter-spacing="0.6">PHASE 3 · SCHEDULING, EXECUTION, NOTIFICATIONS &amp; ANALYTICS</text>
+
+  <g transform="translate(52, 524)" font-size="11.5" font-weight="700" fill="#0F172A">
+    <rect x="0" y="0" width="276" height="86" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.6" filter="url(#shadow3)"/>
+    <text x="138" y="28" text-anchor="middle" fill="#1E40AF">Smart Calendar (FullCalendar v6)</text>
+    <text x="138" y="47" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Day / Week / Month / List · Drag &amp; Drop</text>
+    <text x="138" y="65" font-size="9.5" font-weight="600" fill="#1D4ED8" text-anchor="middle">AI Timetable + Overlap Check + .ics</text>
+
+    <line x1="276" y1="43" x2="314" y2="43" stroke="#059669" stroke-width="2.2" marker-end="url(#wGreen)"/>
+
+    <rect x="318" y="0" width="268" height="86" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="1.6" filter="url(#shadow3)"/>
+    <text x="452" y="28" text-anchor="middle" fill="#065F46">Study &amp; Progress Tracking</text>
+    <text x="452" y="47" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">Complete Tasks · Recover Missed</text>
+    <text x="452" y="65" font-size="9.5" font-weight="600" fill="#047857" text-anchor="middle">Study Sessions + Milestones</text>
+
+    <line x1="586" y1="43" x2="624" y2="43" stroke="#059669" stroke-width="2.2" marker-end="url(#wGreen)"/>
+
+    <rect x="628" y="0" width="286" height="86" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="1.8" filter="url(#shadow3)"/>
+    <text x="771" y="28" text-anchor="middle" fill="#065F46">Analytics Dashboard</text>
+    <text x="771" y="47" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">ATS Trend · Funnel · Learning Hours</text>
+    <text x="771" y="65" font-size="9.5" font-weight="600" fill="#047857" text-anchor="middle">Weekly Productivity · Upcoming Tasks</text>
+
+    <line x1="914" y1="43" x2="952" y2="43" stroke="#475569" stroke-width="2.2" marker-end="url(#wSlate)"/>
+
+    <rect x="956" y="0" width="340" height="86" rx="43" fill="#0F172A" filter="url(#shadow3)"/>
+    <text x="1126" y="34" text-anchor="middle" fill="#FFFFFF" font-size="13">Continuous Improvement Loop</text>
+    <text x="1126" y="54" text-anchor="middle" fill="#CBD5E1" font-size="10.5" font-weight="400">Ready to re-score, upskill, or switch roles?</text>
+  </g>
+
+  <!-- Connector Phase 2 -> Phase 3 -->
+  <line x1="939" y1="410" x2="939" y2="458" stroke="#059669" stroke-width="2"/>
+  <path d="M 939 458 L 190 458 L 190 520" fill="none" stroke="#059669" stroke-width="2.2" marker-end="url(#wGreen)"/>
+  <path d="M 276 436 L 276 470 L 823 470 L 823 520" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#wGreen)"/>
+
+  <!-- FEEDBACK LOOPS BAR -->
+  <rect x="32" y="660" width="1336" height="86" rx="12" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5" filter="url(#shadow3)"/>
+  <text x="52" y="683" font-size="11" font-weight="700" fill="#334155" letter-spacing="0.6">KEY FEEDBACK LOOPS (REAL DATABASE UPDATES)</text>
+
+  <g transform="translate(52, 696)" font-size="11.2" font-weight="600">
+    <rect x="0" y="0" width="310" height="36" rx="8" fill="#EFF6FF" stroke="#93C5FD"/>
+    <text x="155" y="22" text-anchor="middle" fill="#1E40AF">Update Resume → Recalculate ATS &amp; RAG</text>
+
+    <rect x="328" y="0" width="310" height="36" rx="8" fill="#F5F3FF" stroke="#C4B5FD"/>
+    <text x="483" y="22" text-anchor="middle" fill="#5B21B6">Learn a Skill → Update Skill Gaps</text>
+
+    <rect x="656" y="0" width="310" height="36" rx="8" fill="#ECFDF5" stroke="#6EE7B7"/>
+    <text x="811" y="22" text-anchor="middle" fill="#065F46">Complete Task → Update Progress &amp; Alerts</text>
+
+    <rect x="984" y="0" width="312" height="36" rx="8" fill="#FFF7ED" stroke="#FDBA74"/>
+    <text x="1140" y="22" text-anchor="middle" fill="#9A3412">Change Role → Refresh Matches &amp; Roadmap</text>
+  </g>
+
+  <line x1="1178" y1="610" x2="1178" y2="656" stroke="#475569" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#wSlate)"/>
+
+  <!-- Optional / Incomplete Callout Footer -->
+  <rect x="32" y="762" width="1336" height="50" rx="10" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2"/>
+  <text x="56" y="792" font-size="11.5" font-weight="600" fill="#92400E">Optional / Partially Implemented:</text>
+  <text x="275" y="792" font-size="11.5" fill="#78350F">Outbound SMTP reminder/reset emails (requires SMTP_* env vars)  ·  Adzuna live job feed (requires API key)  ·  Direct Resume-vs-JD comparison runs in /app/assistant</text>
+</svg>

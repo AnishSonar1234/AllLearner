@@ -436,6 +436,21 @@ order by event_date, start_time;
 
 ---
 
+## Week 6 Schema Additions (`0007_smart_calendar_week6`)
+
+Extended **`calendar_events`**:
+- `priority` (`high` | `medium` | `low`), `source` (`manual` | `ai_timetable` | `roadmap` | `interview`), `status` (`scheduled` | `completed` | `missed` | `rescheduled`)
+- `roadmap_id` FK (`learning_roadmaps.id ON DELETE SET NULL`), `module_id` FK (`roadmap_modules.id ON DELETE SET NULL`)
+- `skill`, `timezone` (IANA), `is_locked` (preserves commitments on timetable regeneration)
+- Indexes: `ix_calendar_events_roadmap_id`, `ix_calendar_events_user_date_status`
+
+Added tables:
+- **`user_preferences`**: PK `user_id` FK (`profiles.id`), `timezone`, `daily_study_hours`, `weekly_study_hours`, `preferred_study_days` JSONB, `preferred_start_time`, `preferred_end_time`, `session_duration_minutes`, `break_duration_minutes`, `default_reminder_minutes`, `email_notifications`, `in_app_notifications`
+- **`study_sessions`**: linked to `profiles.id`, optional `calendar_events.id`, `learning_roadmaps.id`, `roadmap_modules.id`; tracks `session_date`, `start_time`, `end_time`, `timezone`, `planned_minutes`, `actual_minutes`, `status`, `source`, `completed_at`; indexed on `(user_id, session_date)` and `(user_id, status, session_date)`
+- **`notifications`**: `user_id` FK, `notification_type`, `severity`, `title`, `message`, `action_url`, `dedupe_key` (`UNIQUE (user_id, dedupe_key)`), `metadata_json`, `is_read`, `read_at`; indexed on `(user_id, is_read, created_at desc)`
+
+---
+
 ## Future schema work
 
 - Keep Alembic (using `DATABASE_URL_UNPOOLED`) as the only way columns change.

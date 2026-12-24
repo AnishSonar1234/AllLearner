@@ -1,0 +1,66 @@
+AI CAREER COMPASS - SYSTEM ARCHITECTURE (PLAIN TEXT)
+====================================================
+
+A. PROJECT OVERVIEW
+-------------------
+AI Career Compass is a full-stack AI-powered career planning platform for students,
+fresh graduates, and job seekers. It unifies resume ATS analysis, hybrid job matching,
+application tracking, grounded RAG career coaching, truthful skill gap detection,
+dynamic learning roadmaps, FullCalendar smart scheduling, AI timetable generation,
+notifications, and real-time analytics on a single Neon PostgreSQL database.
+
+B. TECHNOLOGY ARCHITECTURE
+--------------------------
+- Frontend: React 18, TypeScript, Vite 8, Tailwind CSS, Radix UI, FullCalendar v6, Recharts
+- Backend: Python 3.13, FastAPI, Pydantic v2, Uvicorn
+- Database: Neon PostgreSQL (pooled URL runtime + direct URL Alembic migrations)
+- ORM / Migrations: SQLAlchemy 2.0 (asyncpg / aiosqlite for tests), Alembic (0001..0007)
+- LLM: Groq API (openai/gpt-oss-120b via OpenAI-compatible REST/SSE) with deterministic fallback
+- Embeddings: LocalHashEmbeddingProvider (hashed-ngram-v1-256, default) or OpenAI/Ollama
+- Vector Store: Neon pgvector (vector(256), cosine <=>) with SqlAlchemyJsonVectorStore fallback
+- Resume Processing: pypdf (PDF), python-docx (DOCX), UTF-8/Latin-1 (TXT/MD) + magic-byte checks
+  (Note: pypdf is used, NOT PyMuPDF.)
+- Job Sources: Curated catalog (12 seeded roles) + optional Remotive, Arbeitnow, Adzuna
+- Auth/Security: Argon2id (pwdlib), HS256 JWT (PyJWT), tiered RateLimitMiddleware, security headers
+- Deployment: Vercel (frontend/vercel.json), Render (render.yaml), Railway (backend/railway.json)
+
+C. REQUEST & DATA FLOW
+----------------------
+Browser (React SPA)
+  -> Axios / SSE with Bearer JWT
+  -> FastAPI Middleware (RequestContextMiddleware, RateLimitMiddleware, GZipMiddleware, CORSMiddleware)
+  -> Router (/api/v1/*) -> get_current_user (HS256 JWT check)
+  -> Service layer (strict user_id scoping)
+  -> AsyncSession (pool_size=5, max_overflow=5, pool_recycle=1800, statement_cache_size=0)
+  -> Neon PostgreSQL (+ optional Groq API, Embedding API, Job APIs, SMTP)
+
+D. BACKEND MODULES (backend/app/)
+---------------------------------
+- api/v1: analytics, applications, assistant, auth, calendar, health, jobs,
+          notifications, planner, profiles, resumes, roadmaps, skills, router
+- core: config, logging (JSON logs + security headers), metrics, rate_limit, security
+- db: base, models (22 ORM models), session, sql
+- services: analytics, application, assistant, auth, conversation, email, embedding,
+            groq, job_matching, job_providers, job, notification, profile, rag,
+            resume_improver, resume, roadmap, skill_planner, skill, timetable, vector_store
+- data: courses_catalog (101 verified HTTPS resources), jobs_catalog, skills_catalog
+
+E. FRONTEND ROUTES (frontend/src/)
+----------------------------------
+- Public: /, /login, /register, /forgot-password, /reset-password
+- Protected (/app/*): dashboard, resume, jobs, assistant, skill-gap, roadmap,
+                      calendar (FullCalendar v6), progress, settings
+- Providers: ThemeProvider, AuthProvider (localStorage JWT + 401 expiry listener), ProfileProvider
+- Centralized API client: src/lib/api.ts + src/lib/career-api.ts
+
+F. DATABASE ARCHITECTURE (Neon PostgreSQL, 23 tables, rev 0007_smart_calendar_week6)
+-------------------------------------------------------------------------------------
+users, password_reset_tokens, profiles, resumes, resume_files, roadmaps,
+calendar_events (extended in 0007), user_preferences (0007), study_sessions (0007),
+notifications (0007), jobs, saved_jobs, applications, job_match_results,
+chat_conversations, chat_messages, rag_document_chunks (pgvector + JSONB),
+courses (101 rows), skill_assessments, learning_roadmaps, roadmap_modules,
+user_progress, alembic_version.
+
+All user-owned records cascade delete from profiles(id) / users(id).
+Migrations live in backend/db/migrations/ and backend/migrations/versions/.

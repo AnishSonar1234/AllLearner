@@ -1,0 +1,22 @@
+flowchart TD
+  Start([Start]) --> Auth["Register / Login\n(Argon2id + HS256 JWT)"]
+  Auth --> Dash["Dashboard Overview\n(Live Neon Analytics)"]
+  Dash --> Resume["Upload Resume\n(PDF / DOCX / TXT / MD)"]
+  Resume --> Parse["Parse & Extract Profile\n(Magic Bytes + pypdf / python-docx)"]
+  Parse --> Role["Enter Target Role / Job Description"]
+  Role --> ATS["ATS Compatibility Analysis\n(Score, Matched & Missing Skills)"]
+  ATS --> Jobs["AI Job Recommendations\n(Hybrid Score + Filters)"]
+  Jobs --> Track["Save Jobs & Track Applications\n(Notifications on Status Change)"]
+  ATS --> Assistant["AI Career Assistant\n(RAG Citations + Resume Improver)"]
+  ATS --> Gap["Personalized Skill Gap Analysis\n(Confirm Proficiency Matrix)"]
+  Gap --> Roadmap["Generate Learning Roadmap\n(Groq + Deterministic Scoring)"]
+  Roadmap --> Courses["Verified Courses & Resources\n(101 Seeded HTTPS Links)"]
+  Roadmap --> Cal["Smart Calendar & AI Timetable\n(FullCalendar v6 + Overlap Checks)"]
+  Cal --> Progress["Progress Tracking & Task Recovery"]
+  Track --> Analytics["Analytics Dashboard\n(Funnel, Hours, Weekly Productivity)"]
+  Progress --> Analytics
+  Analytics --> Loop{"Continuous\nImprovement?"}
+  Loop -->|Update Resume| Resume
+  Loop -->|Learn a Skill| Gap
+  Loop -->|Complete Task| Progress
+  Loop -->|Change Target Role| Role

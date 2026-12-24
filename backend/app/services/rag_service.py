@@ -14,7 +14,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.data.skills_catalog import canonicalize_skills
-from app.db.models import Application, Job, JobMatchResult, Profile, Resume, Roadmap, SavedJob
+from app.db.models import (
+    Application,
+    CalendarEvent,
+    Job,
+    JobMatchResult,
+    LearningRoadmap,
+    Profile,
+    Resume,
+    Roadmap,
+    RoadmapModule,
+    SavedJob,
+    SkillAssessment,
+)
 from app.services.embedding_service import (
     EmbeddingError,
     EmbeddingProvider,
@@ -398,6 +410,97 @@ async def collect_user_career_documents(
                 source_label=f"Application: {job.title} @ {job.company} ({app_item.status})",
                 content="\n".join(lines),
                 metadata={"job_id": str(job.id), "status": app_item.status},
+            )
+        )
+
+    # Week 5 confirmed skill assessments
+    assessment_rows = (
+        await session.execute(
+            select(SkillAssessment)
+            .where(SkillAssessment.user_id == user_id)
+            .order_by(SkillAssessment.skill.asc())
+        )
+    ).scalars().all()
+    if assessment_rows:
+        grouped: dict[str, list[str]] = {}
+        for row in assessment_rows:
+            tag = "" if row.user_confirmed else " (unverified)"
+            grouped.setdefault(row.proficiency, []).append(f"{row.skill}{tag}")
+        lines = ["Confirmed and tracked skill assessments:"]
+        for level in ("strong", "intermediate", "beginner", "missing"):
+            if grouped.get(level):
+                lines.append(f"{level.title()}: {', '.join(grouped[level])}.")
+        docs.append(
+            SourceDocument(
+                source_type="skill_assessment",
+                source_id=str(user_id),
+                source_label="Skill Proficiency Assessments",
+                content="\n".join(lines),
+                metadata={"count": len(assessment_rows)},
+            )
+        )
+
+    # Week 5 dynamic learning roadmap
+    planner_rm = (
+        await session.execute(
+            select(LearningRoadmap)
+            .where(LearningRoadmap.user_id == user_id, LearningRoadmap.is_active.is_(True))
+            .order_by(LearningRoadmap.updated_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if planner_rm is not None:
+        modules = (
+            await session.execute(
+                select(RoadmapModule)
+                .where(RoadmapModule.roadmap_id == planner_rm.id, RoadmapModule.user_id == user_id)
+                .order_by(RoadmapModule.order_index.asc())
+            )
+        ).scalars().all()
+        lines = [
+            f"Active Learning Roadmap v{planner_rm.version} for {planner_rm.target_role}: "
+            f"{planner_rm.progress_pct}% complete, readiness {planner_rm.readiness_score}%.",
+            planner_rm.summary,
+        ]
+        for mod in modules[:8]:
+            lines.append(
+                f"Week {mod.week_number}: {mod.title} [{mod.priority} priority, {mod.status}, "
+                f"{mod.progress_pct}%] — Focus: {', '.join(mod.focus_skills or [])}."
+            )
+        docs.append(
+            SourceDocument(
+                source_type="learning_roadmap",
+                source_id=str(planner_rm.id),
+                source_label=f"Learning Roadmap: {planner_rm.target_role} (v{planner_rm.version})",
+                content="\n".join(lines),
+                metadata={"progress_pct": planner_rm.progress_pct, "readiness_score": planner_rm.readiness_score},
+            )
+        )
+
+    # Upcoming calendar events & study schedule (next 14 days, strictly user-scoped)
+    upcoming_events = (
+        await session.execute(
+            select(CalendarEvent)
+            .where(CalendarEvent.user_id == user_id, CalendarEvent.completed.is_(False))
+            .order_by(CalendarEvent.event_date.asc(), CalendarEvent.start_time.asc())
+            .limit(10)
+        )
+    ).scalars().all()
+    if upcoming_events:
+        ev_lines = ["Upcoming scheduled career & study calendar events:"]
+        for ev in upcoming_events:
+            slot = f" {ev.start_time.strftime('%H:%M')}" if ev.start_time else ""
+            ev_lines.append(
+                f"- {ev.event_date.isoformat()}{slot}: {ev.title} "
+                f"[{ev.event_type}, {ev.priority} priority, {ev.status}]"
+            )
+        docs.append(
+            SourceDocument(
+                source_type="calendar",
+                source_id=str(user_id),
+                source_label="Upcoming Study & Career Calendar",
+                content="\n".join(ev_lines),
+                metadata={"count": len(upcoming_events)},
             )
         )
 

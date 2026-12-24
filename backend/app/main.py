@@ -17,6 +17,7 @@ from app.api.v1.health import build_health_response
 from app.core.config import get_settings
 from app.core.logging import RequestContextMiddleware, configure_logging
 from app.core.metrics import metrics
+from app.core.rate_limit import RateLimitMiddleware
 from app.db.session import DatabaseUnavailableError, dispose_db, init_db
 from app.schemas.common import HealthResponse, LivenessResponse
 
@@ -69,6 +70,7 @@ def create_app() -> FastAPI:
         expose_headers=["X-Request-ID", "X-Process-Time-Ms"],
     )
     app.add_middleware(GZipMiddleware, minimum_size=1000)
+    app.add_middleware(RateLimitMiddleware, settings=settings)
     app.add_middleware(RequestContextMiddleware)
 
     @app.exception_handler(DatabaseUnavailableError)
@@ -129,6 +131,21 @@ def create_app() -> FastAPI:
     )
     async def liveness() -> LivenessResponse:
         return LivenessResponse(timestamp=datetime.now(UTC))
+
+    @app.get(
+        "/health/ready",
+        response_model=HealthResponse,
+        tags=["health"],
+        summary="Readiness probe (checks database connectivity)",
+    )
+    async def readiness() -> JSONResponse:
+        payload = await build_health_response()
+        code = (
+            status.HTTP_200_OK
+            if payload.status == "ok"
+            else status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+        return JSONResponse(status_code=code, content=payload.model_dump(mode="json"))
 
     @app.get("/metrics", tags=["health"], summary="Prometheus metrics")
     async def prometheus_metrics() -> Response:

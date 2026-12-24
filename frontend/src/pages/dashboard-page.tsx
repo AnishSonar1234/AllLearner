@@ -36,7 +36,9 @@ import { useProfile } from "@/providers/profile-provider";
 import type { DashboardSummary } from "@/types";
 import {
   BarChart3,
+  Briefcase,
   CalendarDays,
+  Clock,
   FileSearch,
   Map,
   Target,
@@ -151,31 +153,11 @@ export function DashboardPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="Profile completion"
-          value={`${profileCompletion}%`}
-          description={
-            profileCompletion >= 80
-              ? "Looking sharp — keep it current."
-              : "Add a headline, target role and skills."
-          }
-          icon={BarChart3}
-          tone="primary"
-          href="/app/settings"
-        />
-        <StatCard
-          title="Skills tracked"
-          value={summary.skills_tracked}
-          description="Canonical skills used for matching."
-          icon={Target}
-          tone="violet"
-          href="/app/skill-gap"
-        />
-        <StatCard
-          title="Best resume score"
-          value={summary.resume.count ? summary.resume.best_score : "—"}
+          title="Resume compatibility"
+          value={summary.resume.count ? `${summary.resume.latest_score}%` : "—"}
           description={
             summary.resume.count
-              ? `${summary.resume.count} analyse${summary.resume.count === 1 ? "s" : "s"} so far`
+              ? `Best ${summary.resume.best_score}% across ${summary.resume.count} analyse${summary.resume.count === 1 ? "" : "s"}`
               : "No resume analysed yet."
           }
           icon={FileSearch}
@@ -183,16 +165,85 @@ export function DashboardPage() {
           href="/app/resume"
         />
         <StatCard
-          title="Roadmap progress"
-          value={summary.roadmap.active ? `${summary.roadmap.progress_pct}%` : "—"}
+          title="Recommended jobs"
+          value={summary.jobs?.recommended_count ?? 0}
+          description={
+            summary.jobs?.top_match_score
+              ? `Top match ${summary.jobs.top_match_score}% · ${summary.jobs.saved_count} saved`
+              : "Browse matched roles."
+          }
+          icon={Target}
+          tone="primary"
+          href="/app/jobs"
+        />
+        <StatCard
+          title="Applications"
+          value={summary.applications?.total ?? 0}
+          description={
+            summary.applications
+              ? `${summary.applications.interviewing} interviewing · ${summary.applications.selected} selected`
+              : "Track your pipeline."
+          }
+          icon={Briefcase}
+          tone="violet"
+          href="/app/jobs"
+        />
+        <StatCard
+          title="Skill completion"
+          value={`${summary.skill_completion?.completion_pct ?? summary.roadmap.progress_pct}%`}
           description={
             summary.roadmap.active
-              ? `${summary.roadmap.completed_tasks}/${summary.roadmap.total_tasks} tasks complete`
-              : "Generate a plan to start tracking."
+              ? `${summary.roadmap.completed_tasks}/${summary.roadmap.total_tasks} roadmap tasks done`
+              : `${summary.skills_tracked} skills tracked`
           }
           icon={Map}
           tone="amber"
-          href="/app/roadmap"
+          href="/app/skill-gap"
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          title="Learning hours"
+          value={`${summary.learning?.total_hours ?? 0}h`}
+          description={`${summary.learning?.this_week_hours ?? 0}h this week / ${summary.learning?.planned_this_week_hours ?? 0}h planned`}
+          icon={Clock}
+          tone="primary"
+          href="/app/calendar"
+        />
+        <StatCard
+          title="Interview progress"
+          value={`${summary.applications?.interview_rate_pct ?? 0}%`}
+          description={`${summary.applications?.upcoming_interviews ?? 0} upcoming interview(s)`}
+          icon={BarChart3}
+          tone="emerald"
+          href="/app/jobs"
+        />
+        <StatCard
+          title="Upcoming tasks"
+          value={summary.calendar.upcoming_count}
+          description={
+            (summary.calendar.missed_count ?? 0) > 0
+              ? `${summary.calendar.missed_count} missed task(s) need recovery`
+              : nextEvent
+                ? `Next: ${nextEvent.title}`
+                : "Calendar is clear."
+          }
+          icon={CalendarDays}
+          tone="amber"
+          href="/app/calendar"
+        />
+        <StatCard
+          title="Profile completion"
+          value={`${profileCompletion}%`}
+          description={
+            profileCompletion >= 80
+              ? "Ready for accurate matching."
+              : "Add headline, target role & skills."
+          }
+          icon={BarChart3}
+          tone="violet"
+          href="/app/settings"
         />
       </div>
 
@@ -362,6 +413,22 @@ export function DashboardPage() {
                   <Link to="/app/calendar">Add an event</Link>
                 </Button>
               </div>
+            )}
+
+            {(summary.calendar.upcoming_events?.length ?? 0) > 1 && (
+              <ul className="mt-3 space-y-1.5">
+                {summary.calendar.upcoming_events!.slice(1, 4).map((ev) => (
+                  <li
+                    key={ev.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="truncate font-medium">{ev.title}</span>
+                    <span className="shrink-0 text-muted-foreground">
+                      {formatDate(ev.event_date, { day: "numeric", month: "short" })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
 
             <div className="mt-4 space-y-2">

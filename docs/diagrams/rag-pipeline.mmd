@@ -1,0 +1,48 @@
+flowchart LR
+  subgraph S1["1. Data Sources (User-Scoped)"]
+    DS1["Uploaded Resumes"]
+    DS2["Job Descriptions (Ephemeral)"]
+    DS3["Profile, Skill Gaps & Assessments"]
+    DS4["Roadmaps, Jobs, Apps & Calendar"]
+  end
+
+  subgraph S2["2. Document Processing"]
+    DP["Magic-Byte Check -> pypdf / python-docx / UTF-8 -> Clean Text -> Metadata"]
+  end
+
+  subgraph S3["3. Chunking"]
+    CK["Paragraph / Sentence Split\nchunk_size=750 chars\nchunk_overlap=120 chars"]
+  end
+
+  subgraph S4["4. Embedding Generation (Not Groq)"]
+    EM["LocalHashEmbeddingProvider (default)\nhashed-ngram-v1-256 (256 dims)\nOptional: OpenAI / Ollama"]
+  end
+
+  subgraph S5["5. Vector Storage"]
+    VS["Neon PostgreSQL: rag_document_chunks\npgvector vector(256) (<=>)\n+ JSONB Fallback | user_id isolated"]
+  end
+
+  subgraph S6["6. User Query"]
+    Q["Career, Resume, or Job Question"]
+  end
+
+  subgraph S7["7. Retrieval"]
+    RT["Query Embedding -> Cosine Search\nTop-K=6 | min_score=0.05\n(Reranker: Not Implemented)"]
+  end
+
+  subgraph S8["8. Context Construction"]
+    CX["[S1]..[S6] Cited Chunks +\nProfile + Last 10 Turns +\nGrounded System Prompt"]
+  end
+
+  subgraph S9["9. LLM Generation (Groq API)"]
+    GN["Groq openai/gpt-oss-120b\ntemp=0.25 | max_tokens=1500\nPost-process + Guided Fallback"]
+  end
+
+  subgraph S10["10. Response Delivery"]
+    RS["REST JSON / SSE Stream\nMarkdown + [S1] Source Cards\nSaved to chat_messages"]
+  end
+
+  S1 --> DP --> CK --> EM --> VS
+  Q --> RT
+  VS --> RT
+  RT --> CX --> GN --> RS

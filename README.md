@@ -1,738 +1,273 @@
 # AI Career Compass
 
-An AI-assisted career guidance workspace that turns a resume, a target role and a
-weekly time budget into a concrete plan: honest resume feedback, skill-gap
-analysis, matched roles, a staged learning roadmap, a planning calendar and
-progress analytics.
+> An AI-powered career guidance platform that helps students and job seekers analyze resumes, identify skill gaps, discover relevant opportunities, build personalized learning roadmaps, and manage study schedules — all backed by a single **Neon PostgreSQL** database with **pgvector**.
 
-This repository contains a working end-to-end monorepo with first-party
-authentication, a real Neon PostgreSQL schema, deterministic resume analysis and a
-fully navigable frontend.
+![AI Career Compass — System Architecture](docs/images/system-architecture.png)
 
 ---
 
-## Table of contents
+## 1. Project Overview
 
-- [What works today](#what-works-today)
-- [Current architecture](#current-architecture)
-- [RAG pipeline](#rag-pipeline)
-- [Tech stack](#tech-stack)
-- [Repository layout](#repository-layout)
-- [Quick start](#quick-start)
-  - [1. Prerequisites](#1-prerequisites)
-  - [2. Neon database](#2-neon-database)
-  - [3. Backend](#3-backend)
-  - [4. Frontend](#4-frontend)
-  - [5. Docker Compose](#5-docker-compose)
-- [Environment variables](#environment-variables)
-- [Available scripts](#available-scripts)
-- [Testing](#testing)
-- [Continuous integration](#continuous-integration)
-- [How features work](#how-features-work)
-- [Design decisions](#design-decisions)
-- [Known limitations](#known-limitations)
-- [Troubleshooting](#troubleshooting)
-- [More documentation](#more-documentation)
+**Problem:** Career preparation is fragmented across disconnected tools (resume checkers, job boards, skill trackers, course lists, and calendars), and generic AI chatbots often hallucinate skills, employers, metrics, or unverified course URLs.
+
+**Solution:** AI Career Compass unifies the entire career workflow around a **deterministic backend core** enhanced by **Groq LLM** (`openai/gpt-oss-120b`) and a **user-isolated RAG pipeline** (`pgvector`). Every score, conflict check, and course URL is validated server-side; every AI feature degrades gracefully to deterministic logic if Groq is unavailable.
+
+**Target Users:** Students, fresh graduates, and early-to-mid-career job seekers preparing for technical and product roles.
+
+**Main Objectives:**
+- Truthful resume ATS diagnostics and zero-fabrication bullet rewriting.
+- Evidence-based skill gap detection (never inferring proficiency from resume keywords alone).
+- Hybrid job matching with saved jobs and application tracking.
+- Grounded, cited RAG career coaching (`[S1]`..`[S6]`).
+- Dynamic weekly roadmaps linked to verified HTTPS resources and conflict-free AI study scheduling.
 
 ---
 
-## What works today
+## 2. Key Features
 
-| Area | Status | Notes |
+| Module | Status | Highlights |
 | --- | --- | --- |
-| Email/password accounts (register, login, logout, change/reset/delete) | Working | Stored in Neon; Argon2 hashes, API-issued bearer tokens, and `DELETE /auth/me`. |
-| Protected routes | Working | Unauthenticated users are redirected to `/login`. |
-| Profile management | Working | Persisted to Neon PostgreSQL via `PATCH /profiles/me`. |
-| Resume Analyzer | Working | PDF/DOCX/TXT/MD extraction, ATS scoring, sections, skills, suggestions, original file download. |
-| Job Finder & Matching | Working | Provider-independent job ingestion (curated, Remotive, Arbeitnow, optional Adzuna/feed), multi-filter search, hybrid scoring + optional Groq analysis. |
-| Saved Jobs & Application Tracker | Working | Bookmark roles, track pipeline status (`saved`, `applied`, `interviewing`, `selected`, `rejected`), notes, and interview dates in Neon. |
-| Skill Gap Analysis (Week 5) | Working | Role & target-job gap detection classifying `strong`/`intermediate`/`beginner`/`missing` (never infers from resume keywords alone), user-confirmed `skill_assessments`, backend readiness score, and optional Groq AI analysis. |
-| AI Career Assistant (RAG) | Working | Full Neon career context, configurable embeddings, `pgvector` + JSON fallback vector store, `[S1]`/`[S2]` citations, SSE streaming, Groq token usage tracking. |
-| Conversation History | Working | Neon-backed conversations and messages with auto-title, history hydration, rename, cascade delete, and strict per-user ownership checks. |
-| Resume Improvement Assistant | Working | Section-level editing (`rewrite`, `grammar`, `achievement`, `keywords`, `project`) with Groq structured JSON and anti-fabrication guardrails. |
-| Personalized Learning Planner & Roadmap (Week 5) | Working | Weekly modules, daily tasks, practical exercises, project milestones, verified `courses` catalog (`docs`/`course`/`youtube`/`tutorial`/`project`), dynamic gap & priority recalculation on topic completion, and versioned roadmap regeneration (plus legacy `/roadmaps`). |
-| Calendar | Working | Create, edit, complete, delete, configurable reminders, upcoming reminders banner, and `.ics` export. |
-| Progress Analytics | Working | Resume trend, roadmap completion, activity, skill mix, recommendations. |
-| Observability | Working | Request IDs, latency headers, global 500 error tracking, `/metrics` (Prometheus with `groq_tokens_total`), `/api/v1/health/metrics`. |
-| Container images | Working | FastAPI and nginx-served SPA, health checks and a Compose file. |
-| Continuous integration | Working | GitHub Actions: lint, tests, build, migrations and Docker images. |
-| Responsive UI | Working | Collapsible sidebar, mobile navigation, light/dark/system themes. |
-
-All screens include loading, error and empty states, and every control performs a real
-action. There are no placeholder buttons or dead links.
+| **Authentication & Security** | Implemented | Argon2id password hashing, HS256 JWT, password reset flow, strict `user_id` isolation, tiered sliding-window rate limiter (`429`), security headers |
+| **Resume Parsing & ATS Analysis** | Implemented | PDF (`pypdf` + `%PDF-` magic-byte check), DOCX (`python-docx` + ZIP header check), TXT/MD; deterministic 0–100 ATS score, sections, keywords, history & original file download |
+| **AI Job Recommendations & Tracker** | Implemented | Hybrid scoring (skills + semantic + experience + education + optional Groq analysis); curated catalog (`12` roles) + optional Remotive/Arbeitnow/Adzuna sync; full `saved → applied → interviewing → selected/rejected` tracker |
+| **AI Career Assistant & RAG** | Implemented | Grounded chat with SSE streaming, persistent conversation threads, inline `[S1]` citations, Resume Section Improver, guided fallback |
+| **Skill Gap Analyzer** | Implemented | Classifies skills as Strong / Intermediate / Beginner / Missing; caps unverified resume keywords at Beginner until user-confirmed |
+| **Learning Roadmaps & Verified Courses** | Implemented | Versioned weekly plans with daily tasks, dynamic priority adaptation on completion, and `101` verified free/official HTTPS resources (`docs`, `course`, `youtube`, `tutorial`, `project`) |
+| **Smart Calendar & AI Timetable** | Implemented | **FullCalendar v6** (Day, Week, Month, List views), drag/resize rescheduling with `409` overlap checks, Groq-assisted AI Timetable Generator, locked commitments, missed-task recovery, reminders, `.ics` export |
+| **Notifications** | Implemented | In-app notification bell for upcoming tasks, missed deadlines, learning milestones, and application status updates |
+| **Dashboard & Progress Analytics** | Implemented | Real Neon-backed resume compatibility, recommended jobs, application funnel, interview rate, skill completion %, learning hours, weekly productivity chart, upcoming tasks |
+| **Outbound SMTP Emails** | Optional | Requires `SMTP_*` env vars (in-app notifications work without SMTP) |
 
 ---
 
-## Current architecture
+## 3. System Architecture
 
-AI Career Compass is a single-database monorepo where **Neon PostgreSQL** is the sole
-primary database for accounts, career records, job matching data, conversation history,
-and RAG vector chunks. External API keys (`GROQ_API_KEY`, `EMBEDDING_API_KEY`, job API
-keys) remain strictly on the backend.
+![AI Career Compass — End-to-End System Architecture](docs/images/system-architecture.png)
 
-```mermaid
-flowchart TB
-  subgraph Client["Frontend (React 18 + TypeScript + Vite)"]
-    UI["Pages: Dashboard, Resume, Jobs, Skill Gaps, Roadmap, Calendar, Progress, Assistant"]
-    API["Typed API Client (career-api.ts + SSE streaming)"]
-    UI --> API
-  end
+- **Frontend (`frontend/`)** — React 18 + TypeScript + Vite SPA communicates strictly with the FastAPI API via a centralized Axios client (`career-api.ts`) and SSE stream parser (`streamAssistantChat`), attaching `Authorization: Bearer <jwt>`.
+- **Backend (`backend/`)** — FastAPI routes (`13` routers, `21` services) handle JWT verification, rate limiting, deterministic validation (ATS scoring, skill gaps, overlap detection), and orchestrate optional AI/RAG calls.
+- **AI / RAG Layer** — `GroqService` handles retries, timeouts, streaming, and Pydantic schema validation. Embeddings (`local` default or optional `openai`/`ollama`) and vector retrieval (`pgvector` / JSON fallback) are decoupled from Groq.
+- **Data Layer** — Single **Neon PostgreSQL** database (`23` tables, rev `0007_smart_calendar_week6`, `pgvector=True`) accessed via async SQLAlchemy with PgBouncer-safe pooling (`statement_cache_size=0`).
 
-  subgraph Backend["Backend API (FastAPI + SQLAlchemy Async)"]
-    Routers["Versioned Routers (/api/v1/*) + JWT Auth Dependency"]
-
-    subgraph CoreServices["Domain Services"]
-      AuthSvc["Auth & Profile Service"]
-      ResumeSvc["Resume Parser & ATS Analyzer"]
-      JobSvc["Job Providers & Hybrid Matching Engine"]
-      PlanSvc["Skill Gap, Roadmap, Calendar & Analytics"]
-    end
-
-    subgraph AIServices["Week 4–5 AI, RAG & Learning Planner Services"]
-      AssistSvc["AI Career Assistant (JSON + SSE)"]
-      ImproverSvc["Resume Improvement Assistant"]
-      ConvSvc["Conversation Manager (Ownership Scoped)"]
-      RagSvc["RAG Pipeline (Chunking, Sync & Grounding)"]
-      EmbedSvc["Embedding Provider (OpenAI / Ollama / Local)"]
-      VecStore["VectorStore Abstraction (pgvector / json_sql)"]
-      PlannerSvc["Week 5 Skill Gap Analyzer & Dynamic Learning Planner"]
-      GroqSvc["Reusable GroqService (Streaming, JSON, Retries, Usage)"]
-    end
-
-    Routers --> CoreServices
-    Routers --> AssistSvc
-    Routers --> ImproverSvc
-    Routers --> ConvSvc
-    Routers --> PlannerSvc
-    AssistSvc --> RagSvc
-    AssistSvc --> GroqSvc
-    ImproverSvc --> GroqSvc
-    PlannerSvc --> GroqSvc
-    JobSvc --> GroqSvc
-    RagSvc --> EmbedSvc
-    RagSvc --> VecStore
-  end
-
-  subgraph Storage["Single Primary Database (Neon PostgreSQL)"]
-    DBCore["users, password_reset_tokens, profiles, resumes, resume_files, roadmaps, calendar_events"]
-    DBJobs["jobs, saved_jobs, applications, job_match_results"]
-    DBChat["chat_conversations, chat_messages (sources + token usage)"]
-    DBVec["rag_document_chunks (embedding vector(256) + embedding_json fallback)"]
-    DBPlan["courses (verified), skill_assessments, learning_roadmaps, roadmap_modules, user_progress"]
-  end
-
-  subgraph External["External Services (Optional / Backend-Only)"]
-    GroqAPI["Groq API (LLM Inference)"]
-    EmbedAPI["Embedding API (OpenAI / Ollama)"]
-    JobAPIs["Public Job APIs (Remotive, Arbeitnow, Adzuna, Feed)"]
-    SMTP["SMTP Server (Password Reset)"]
-  end
-
-  API -->|HTTPS / Bearer JWT| Routers
-  CoreServices --> DBCore
-  JobSvc --> DBJobs
-  ConvSvc --> DBChat
-  VecStore --> DBVec
-  PlannerSvc --> DBPlan
-  GroqSvc --> GroqAPI
-  EmbedSvc -.->|Optional| EmbedAPI
-  JobSvc -.->|Optional| JobAPIs
-  AuthSvc -.->|Optional| SMTP
-```
-
-### Architectural highlights
-
-- **Strict per-user isolation**: there is no browser-to-database access. Every query in
-  FastAPI filters by the verified JWT subject (`user_id == user.id`), and cross-user
-  access to resumes, conversations, applications, roadmaps, assessments, or RAG chunks returns `404`.
-- **Reusable LLM gateway**: `GroqService` centralizes Groq calls across Job Matching,
-  AI Career Assistant, Resume Improver, and the Week 5 Skill Gap Analyzer / Learning Planner
-  with timeouts, `429` / `Retry-After` backoff, structured JSON validation, streaming usage
-  tracking, and deterministic fallbacks.
-- **Deterministic numerical & URL integrity**: readiness scores, skill gap scores, module
-  and roadmap progress percentages, priority recalculations, and verified course URLs are
-  always computed/resolved strictly by backend logic and `public.courses`—LLM-generated
-  scores and unverified course links are never trusted.
-- **No extra primary database**: `pgvector` runs inside Neon PostgreSQL when available
-  (verified enabled on live Neon), and automatically falls back to `SqlAlchemyJsonVectorStore`
-  (`embedding_json`) on the exact same database (and on SQLite in tests).
+See [System Architecture](docs/ARCHITECTURE.md) ([plain text](docs/ARCHITECTURE.txt)) for detailed component diagrams and ER schema.
 
 ---
 
-## RAG pipeline
+## 4. RAG Pipeline
 
-> **Important:** Groq is used strictly for **LLM inference**. Embeddings and vector
-> storage are configured independently so the pipeline never assumes Groq provides a
-> vector database.
+![AI Career Compass — Retrieval-Augmented Generation Pipeline](docs/images/rag-pipeline.png)
 
-![AI Career Compass RAG Pipeline](Gemini_Generated_Image_e8b15542256f8501.png)
+1. **Ingestion & Extraction** — Collects user-scoped records (profile, resume, ATS report, skill gaps/assessments, roadmaps, job matches, saved jobs, applications, upcoming calendar events) plus ephemeral pasted JDs. Extracts text via `pypdf` / `python-docx` / UTF-8.
+2. **Chunking & Embeddings** — Splits text at paragraph/sentence boundaries (`750` chars, `120` overlap), computes SHA-256 diffs to skip unchanged chunks, and embeds with `LocalHashEmbeddingProvider` (`hashed-ngram-v1-256`, 256 dims) or optional OpenAI/Ollama.
+3. **Vector Storage & Retrieval** — Stores vectors in Neon `public.rag_document_chunks` using native **`pgvector` (`vector(256)` cosine `<=>`)** with a lossless JSONB fallback, strictly filtered by `WHERE user_id = :uid` (`TOP_K = 6`, `min_score = 0.05`).
+4. **Generation & Citations** — Constructs a grounded prompt with `[S1]..[S6]` references and last 10 turns, calls Groq (`openai/gpt-oss-120b`, `max_tokens = 1500`), post-processes Markdown/citations cleanly, and falls back deterministically if Groq fails.
 
-| Stage | Module | Behavior |
-| --- | --- | --- |
-| Document collection | `rag_service.py` | Collects only the authenticated user's profile, resume, ATS analysis, skill gaps, roadmap, job matches, saved jobs, and applications. |
-| Chunking | `chunk_text()` | Splits text on paragraph/sentence boundaries using `RAG_CHUNK_SIZE` (default `750`) and `RAG_CHUNK_OVERLAP` (default `120`). |
-| Incremental sync | `sync_user_rag_index()` | Compares SHA-256 hashes of `model_name:chunk` against stored hashes so unchanged documents are not re-embedded on every message. |
-| Embeddings | `embedding_service.py` | Uses `EMBEDDING_PROVIDER` (`openai`, `ollama`, or `auto` with `EMBEDDING_API_KEY`). Falls back to deterministic `LocalHashEmbeddingProvider` (stemming, domain concept expansion, bigrams, char 4-grams, L2 norm, `256` dims). |
-| Vector storage | `vector_store.py` | Auto-probes PostgreSQL for `pg_extension = 'vector'` and the `embedding` column. Uses `PgVectorStore` (`<=>` cosine distance + HNSW index) when available, otherwise `SqlAlchemyJsonVectorStore` (`embedding_json` JSONB/JSON). |
-| Ephemeral context | `retrieve_career_context()` | Pasted job descriptions are chunked and scored in-memory for the request without polluting persistent user chunks. |
-| Grounded generation | `assistant_service.py` | Formats retrieved hits as `[S1]`, `[S2]`, ... inside the system prompt, instructs Groq to cite inline without fabricating facts, returns structured `sources` in JSON/SSE, and persists citations on `chat_messages`. |
-| Observability & endpoints | `api/v1/assistant.py` | `GET /assistant/rag/status`, `POST /assistant/rag/reindex`, and `POST /assistant/rag/search` expose backend status, chunk counts, manual reindexing, and direct semantic search testing. |
+> **Important:** Groq is used **only** for LLM inference. Embeddings and vector storage run independently. Cross-encoder reranking and an external third-party career document corpus are not yet implemented.
+
+See [RAG Pipeline](docs/RAG_PIPELINE.md) ([plain text](docs/RAG_PIPELINE.txt)) for sequence diagrams and limitations.
 
 ---
 
-## Tech stack
+## 5. User Workflow
 
-**Frontend**
+![AI Career Compass — Personalized Career Journey](docs/images/user-workflow.png)
 
-- React 18 + TypeScript + Vite 8
-- React Router 7
-- Tailwind CSS 3 with hand-authored shadcn/ui-style Radix primitives
-- Axios (typed API client with a bearer-token interceptor)
-- Recharts, date-fns, lucide-react, sonner
-- Vitest + React Testing Library
+1. Register/login (`Argon2id` + `HS256 JWT`) and land on the live Dashboard.
+2. Upload a resume (`PDF/DOCX/TXT/MD`) for parsing, ATS scoring, and skill extraction.
+3. Explore **Job Matches** (hybrid scoring + tracker), **AI Assistant** (grounded RAG chat + Resume Improver), and **Skill Gaps** (confirm proficiencies).
+4. Generate a personalized **Learning Roadmap** backed by `101` verified courses and auto-schedule it on the **Smart Calendar** via the **AI Timetable Generator**.
+5. Complete tasks, recover missed sessions, receive in-app notifications, and monitor progress via real **Analytics** in continuous feedback loops.
 
-**Backend**
-
-- FastAPI + Pydantic v2
-- SQLAlchemy 2 (async) + asyncpg, with aiosqlite for tests
-- Alembic migrations on the async engine
-- PyJWT (HS256 access tokens) and pwdlib/Argon2 password hashing
-- pypdf / python-docx for resume extraction
-- pytest + FastAPI TestClient
-
-**Infrastructure**
-
-- Neon PostgreSQL for accounts, sessions metadata, profiles, jobs, conversations, RAG chunks and all application data
-- Optional `pgvector` extension on Neon (HNSW cosine index) with automatic SQLAlchemy JSONB fallback (`json_sql`)
-- Configurable Groq API for LLM inference and separately configurable embedding provider (`openai` / `ollama` / `local`)
-- Alembic migrations in `backend/migrations` (the original SQL files remain
-  `backend/db/migrations/`)
-- Docker images for the API and an nginx-served SPA, plus `docker-compose.yml`
-- GitHub Actions CI for lint, tests, the production build, migrations and images
+See [User Workflow](docs/USER_WORKFLOW.md) ([plain text](docs/USER_WORKFLOW.txt)) for the complete 17-step matrix and sequence diagram.
 
 ---
 
-## Repository layout
+## 6. Technology Stack
+
+| Layer | Technology | Purpose | Where Used |
+| --- | --- | --- | --- |
+| Frontend UI | React 18, TypeScript, Vite 8, Tailwind CSS | SPA, routing, responsive dark/light UI | `frontend/src/` |
+| UI Components | Radix UI, Lucide Icons, Sonner, Recharts | Accessible dialogs, menus, charts, toasts | `frontend/src/components/`, `pages/` |
+| Calendar | FullCalendar v6 (`daygrid`, `timegrid`, `list`, `interaction`) | Day/Week/Month/List smart calendar & drag-and-drop | `frontend/src/pages/calendar-page.tsx` |
+| Backend API | Python 3.13, FastAPI, Pydantic v2, Uvicorn | Async REST/SSE API, validation, middleware | `backend/app/` |
+| Database & ORM | Neon PostgreSQL, SQLAlchemy 2.0 (`asyncpg`), Alembic | Primary DB, pooling, migrations (`0001..0007`) | `backend/app/db/`, `backend/migrations/` |
+| AI / LLM | Groq API (`openai/gpt-oss-120b`) | Grounded chat, resume rewriting, roadmaps, timetable | `backend/app/services/groq_service.py` |
+| Embeddings & Vector Store | `hashed-ngram-v1-256` (or OpenAI/Ollama), Neon `pgvector` | Semantic retrieval with JSONB fallback | `backend/app/services/embedding_service.py`, `vector_store.py` |
+| Resume Parsing | `pypdf`, `python-docx` | PDF/DOCX text extraction + magic-byte checks | `backend/app/services/resume_service.py` |
+| Security | `pwdlib[argon2]`, `PyJWT`, `RateLimitMiddleware` | Password hashing, JWT auth, rate limiting | `backend/app/core/` |
+| Testing | `pytest`, `ruff`, `vitest`, Testing Library | Backend/frontend unit, API, E2E & security tests | `backend/tests/`, `frontend/src/test/` |
+| Deployment | Vercel, Render / Railway, Docker Compose, GitHub Actions | Managed cloud configs & CI pipeline | `frontend/vercel.json`, `render.yaml`, `backend/railway.json` |
+
+---
+
+## 7. Project Structure
 
 ```text
 ai-career-compass/
-├── backend/
-│   ├── app/
-│   │   ├── api/
-│   │   │   ├── deps.py            # Auth + DB dependencies
-│   │   │   └── v1/                # Versioned routers
-│   │   ├── core/                  # Config, JWT/password security, logging
-│   │   ├── data/                  # Curated roles, skills, jobs, and verified courses catalog
-│   │   ├── db/                    # Async engine, models, base
-│   │   ├── schemas/               # Pydantic request/response models
-│   │   ├── services/              # Auth, resume, jobs, matching, groq, RAG, assistant, improver, planner…
-│   │   └── main.py                # App factory, CORS, lifespan, errors
-│   ├── db/migrations/             # Authoritative Neon SQL migrations (0001–0006)
-│   ├── migrations/                # Alembic revisions (0001–0006, head: 0006_skill_gap_learning_planner)
-│   ├── tests/                     # pytest suite (SQLite)
-│   ├── requirements.txt
-│   ├── requirements-dev.txt
-│   ├── pyproject.toml
-│   └── .env.example
-├── frontend/
-│   ├── src/
-│   │   ├── components/            # Layout, UI primitives, shared widgets
-│   │   ├── config/navigation.ts   # Single source of truth for nav
-│   │   ├── hooks/
-│   │   ├── lib/                   # api, auth, auth-storage, career-api, utils
-│   │   ├── pages/                 # All application screens
-│   │   ├── providers/             # Auth, profile, theme
-│   │   ├── test/                  # Vitest setup + RTL tests
-│   │   ├── types/
-│   │   ├── App.tsx
-│   │   └── main.tsx
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── vitest.config.ts
-│   └── .env.example
-├── docs/                          # Architecture, API and database notes
-├── WEEK1_REPORT.md
-├── WEEK2_REPORT.md
-├── WEEK3_REPORT.md
-├── WEEK4_REPORT.md
-├── WEEK5_REPORT.md
-├── RAG_PIPELINE.txt
-├── README.md
-└── .gitignore
+├── backend/                  # FastAPI API, services, SQLAlchemy models, Alembic (0001..0007), tests
+│   ├── app/api/v1/           # 13 REST/SSE routers
+│   ├── app/core/             # Config, JSON logging, metrics, rate limiter, security
+│   ├── app/db/               # ORM models (22), async pooling, SQL splitter
+│   ├── app/services/         # 21 domain services (RAG, Groq, planner, timetable, analytics)
+│   ├── db/migrations/        # Authoritative PostgreSQL DDL
+│   └── tests/                # 88 pytest tests
+├── frontend/                 # React 18 + TypeScript + Vite SPA
+│   ├── src/pages/            # Landing, Auth, Dashboard, Resume, Jobs, Assistant, Skill Gap, Roadmap, Calendar, Progress, Settings
+│   ├── src/components/       # Layout, NotificationBell, Radix primitives
+│   ├── src/lib/              # Centralized Axios & SSE API client
+│   └── src/test/             # 17 Vitest tests
+├── docs/
+│   ├── images/               # system-architecture.{svg,png}, rag-pipeline.{svg,png}, user-workflow.{svg,png}
+│   ├── diagrams/             # Editable Mermaid sources (*.mmd)
+│   ├── ARCHITECTURE.md/.txt  # System architecture & ER diagram
+│   ├── RAG_PIPELINE.md/.txt  # Detailed RAG pipeline documentation
+│   ├── USER_WORKFLOW.md/.txt # End-to-end user journey
+│   ├── TESTING_RESULTS.md/.txt
+│   ├── EVALS.md/.txt         # Reproducible AI/RAG evaluation report
+│   ├── KNOWN_ISSUES.md       # Open advisories & limitations
+│   ├── PROJECT_STRUCTURE.md
+│   ├── FINAL_AUDIT_REPORT.md
+│   ├── api.md · database.md · deployment.md
+├── render.yaml               # Render Blueprint
+├── docker-compose.yml        # Local Docker stack
+└── .env.example              # Safe environment template (no secrets)
 ```
 
 ---
 
-## Quick start
+## 8. Installation and Setup
 
-### 1. Prerequisites
+### Prerequisites
+- **Python 3.11+** (tested on `3.13`)
+- **Node.js 20+** (tested on `24`) and `npm`
+- **Neon PostgreSQL** database URL (pooled + direct for migrations)
+- Optional: **Groq API key** for LLM-powered responses
 
-- **Node.js 22.12+** (developed on Node 24) and npm
-- **Python 3.11+** (developed on Python 3.13)
-- A **Neon** project (free tier is fine) for PostgreSQL and authentication data
+### 1. Clone the repository
+```bash
+git clone https://github.com/AnishSonar1234/AllLearner.git
+cd AllLearner/ai-career-compass
+```
 
-### 2. Neon database
-
-1. Create a project at <https://neon.tech>.
-2. Open **Connect** in the Neon Console and copy the **pooled** connection string
-   (the host contains `-pooler`). This becomes `DATABASE_URL`.
-3. Also copy the **direct** (non-pooled) string for schema changes; the API does
-   not need it, but `psql` and migration tools should use it.
-4. Do **not** run schema SQL by hand. After the backend dependencies are
-   installed (step 3), apply the Alembic migrations with the **direct** URL:
-   ```bash
-   cd backend
-   # PowerShell: $env:ALEMBIC_DATABASE_URL="postgresql://...direct..."
-   # bash:       export ALEMBIC_DATABASE_URL="postgresql://...direct..."
-   alembic upgrade head
-   ```
-   It creates:
-   - `users` and `password_reset_tokens` (first-party accounts)
-   - `profiles`, `resumes`, `resume_files`, `roadmaps`, `calendar_events` (with `reminder_minutes`)
-   - `jobs`, `saved_jobs`, `applications`, `job_match_results` (Week 3 job finder & hybrid matching)
-   - `chat_conversations`, `chat_messages`, `rag_document_chunks` (Week 4 assistant history & RAG, with conditional `pgvector` extension, `vector(256)` column, and HNSW index)
-   - `courses`, `skill_assessments`, `learning_roadmaps`, `roadmap_modules`, `user_progress` (Week 5 verified courses, user-confirmed proficiency, versioned AI learning roadmaps, weekly modules & dynamic topic progress)
-   - an `updated_at` trigger per table
-   - indexes for email lookup, reset-token lookup, resume history, roadmap
-     recency and calendar dates
-   - the `alembic_version` bookkeeping table
-
-   The SQL files are still available if you prefer `psql`:
-   ```bash
-   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0001_initial_schema.sql
-   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0002_auth_users.sql
-   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0003_product_depth.sql
-   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0004_jobs_matching_tracker.sql
-   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0005_ai_assistant_rag.sql
-   psql "$DATABASE_URL_UNPOOLED" -f backend/db/migrations/0006_skill_gap_learning_planner.sql
-   ```
-5. Registration creates each account and its profile in one transaction, so no
-   external signup trigger is needed.
-
-> Use the **pooled** URL for the running API and the **direct** URL for schema
-> changes. The backend rewrites `postgres://` / `postgresql://` to
-> `postgresql+asyncpg://`, maps `sslmode` to asyncpg's `ssl`, and removes Neon's
-> `channel_binding` parameter (asyncpg negotiates SCRAM itself).
-
-### 3. Backend
-
-From `backend/`:
-
-```powershell
-# Windows PowerShell
+### 2. Backend setup
+```bash
+cd backend
 python -m venv .venv
+# Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
+# macOS / Linux:
+# source .venv/bin/activate
+
 pip install -r requirements-dev.txt
-
-Copy-Item .env.example .env
-# Edit .env and fill in JWT_SECRET and the Neon DATABASE_URL.
-# Optional: add GROQ_API_KEY from https://console.groq.com/keys
-# to enable model-generated assistant replies.
-# Optional: add SMTP_* settings to send password-reset emails.
-
+cp .env.example .env   # Fill in DATABASE_URL, JWT_SECRET, optional GROQ_API_KEY
+alembic upgrade head   # Apply migrations 0001..0007_smart_calendar_week6
 uvicorn app.main:app --reload --port 8000
 ```
+API docs: `http://localhost:8000/docs` · Health: `http://localhost:8000/health/ready`
 
-macOS / Linux:
-
+### 3. Frontend setup
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
-cp .env.example .env
-uvicorn app.main:app --reload --port 8000
-```
-
-Generate a signing key once per environment:
-
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-
-Verify:
-
-- API root: <http://localhost:8000/>
-- Health: <http://localhost:8000/health>
-- Metrics (Prometheus): <http://localhost:8000/metrics>
-- Swagger UI: <http://localhost:8000/docs>
-
-A healthy response reports the database, authentication and assistant components.
-If `DATABASE_URL` is missing the API still starts; routes that require persistence
-return `503` with `code: "database_unavailable"`, while catalogue-only features
-(jobs, skill gaps, guided assistant, roadmap previews) keep working. Accounts
-require a database.
-
-### 4. Frontend
-
-From `frontend/`:
-
-```powershell
-npm install
-Copy-Item .env.example .env.local
-# VITE_API_BASE_URL defaults to http://localhost:8000/api/v1.
-
+cd frontend
+npm ci
+cp .env.example .env.local   # VITE_API_BASE_URL=http://localhost:8000/api/v1
 npm run dev
 ```
-
-Open <http://localhost:5173> and register an account. Sessions are stored in the
-browser (`localStorage`) and attached to API requests as bearer tokens.
-
-### 5. Docker Compose
-
-Production-style images and a Compose file are included for a one-command local
-stack:
-
-```powershell
-Copy-Item .env.example .env
-# Fill in JWT_SECRET and DATABASE_URL.
-# Set FRONTEND_URL if the app is not served at http://localhost:8080.
-
-docker compose build
-docker compose --profile tools run --rm migrate
-docker compose up
-```
-
-- Frontend: <http://localhost:8080>
-- API: <http://localhost:8000>
-- API docs: <http://localhost:8000/docs>
-
-The nginx container serves the SPA with history fallback, proxies `/api/` to the
-FastAPI container, and applies cache and security headers. Both images define
-health checks; Compose waits for the API before starting the web container.
-
-> `VITE_*` values are inlined at **build** time, so changing
-> `VITE_API_BASE_URL` requires `docker compose build frontend`.
+App runs at `http://localhost:5173`.
 
 ---
 
-## Environment variables
+## 9. Environment Variables
 
-### Backend (`backend/.env`)
+Configure via `.env` (backend) and `.env.local` (frontend) — **never commit real secrets**.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `APP_NAME` | No | Display name in health/docs. |
-| `ENVIRONMENT` | No | `development` / `production`. |
-| `DEBUG` | No | Verbose framework errors. Keep `false` in production. |
-| `LOG_LEVEL` | No | Python log level. |
-| `CORS_ORIGINS` | No | Comma-separated allowed browser origins. |
-| `FRONTEND_URL` | No | Base URL used in password-reset links. |
-| `JWT_SECRET` | Yes (production) | Long random key used to sign access tokens. |
-| `JWT_ALGORITHM` | No | Defaults to `HS256`. |
-| `JWT_ISSUER` | No | Defaults to `ai-career-compass`. |
-| `JWT_AUDIENCE` | No | Defaults to `ai-career-compass`. |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | No | Session lifetime; defaults to 7 days. |
-| `PASSWORD_RESET_EXPIRE_MINUTES` | No | Reset-link lifetime; defaults to 30. |
-| `EXPOSE_PASSWORD_RESET_TOKEN` | No | Development-only escape hatch. Avoid in production. |
-| `SMTP_HOST` | No | Enables password-reset email delivery. |
-| `SMTP_PORT` | No | Defaults to `587`. |
-| `SMTP_USERNAME` / `SMTP_PASSWORD` | No | SMTP credentials, if the server needs them. |
-| `SMTP_FROM` | No | Sender address. |
-| `SMTP_USE_TLS` / `SMTP_USE_SSL` | No | Transport security flags. |
-| `DATABASE_URL` | Yes (persistence) | Neon **pooled** PostgreSQL connection string (`-pooler` host). |
-| `DATABASE_URL_UNPOOLED` | No | Neon direct URL for `psql`/migrations. Not read by the API. |
-| `ALEMBIC_DATABASE_URL` | No | Overrides the migration URL used by Alembic. Falls back to `DATABASE_URL`. |
-| `GROQ_API_KEY` | No | Enables Groq-hosted LLM replies, job analysis, and resume improvement. |
-| `GROQ_MODEL` | No | Defaults to `openai/gpt-oss-120b`. |
-| `GROQ_BASE_URL` | No | Defaults to `https://api.groq.com/openai/v1`. |
-| `GROQ_TIMEOUT_SECONDS` | No | Request timeout for Groq calls; defaults to `25`. |
-| `GROQ_MAX_RETRIES` | No | Retries on `429` / transient `5xx`; defaults to `2`. |
-| `EMBEDDING_PROVIDER` | No | RAG embedding provider: `auto` (default), `openai`, `ollama`, or `local`. |
-| `EMBEDDING_API_KEY` | No | API key for external embedding providers (independent of Groq). |
-| `EMBEDDING_BASE_URL` | No | Custom OpenAI-compatible or Ollama embeddings endpoint. |
-| `EMBEDDING_MODEL` | No | Defaults to `text-embedding-3-small`. |
-| `EMBEDDING_DIMENSIONS` | No | Vector dimensions; defaults to `256` (matching `vector(256)`). |
-| `VECTOR_STORE_BACKEND` | No | `auto` (default, uses `pgvector` when available), `pgvector`, or `json_sql`. |
-| `RAG_TOP_K` | No | Number of retrieved chunks per chat turn; defaults to `6`. |
-| `RAG_CHUNK_SIZE` / `RAG_CHUNK_OVERLAP` | No | Chunking window/overlap; defaults to `750` / `120`. |
-| `LIVE_JOBS_FEED_URL` | No | Optional remote job feed JSON endpoint (defaults to Remotive; blank disables). |
-| `LIVE_JOBS_CACHE_SECONDS` | No | In-memory cache TTL for live job feed responses; defaults to `600`. |
-| `MAX_RESUME_SIZE_MB` | No | Defaults to `5`. |
-| `AUTO_CREATE_TABLES` | No | Local-only shortcut. Use Alembic migrations in real environments. |
+| `DATABASE_URL` | Yes | Neon **pooled** PostgreSQL URL (auto-normalized to `postgresql+asyncpg://`) |
+| `ALEMBIC_DATABASE_URL` | Migrations | Neon **direct** (unpooled) PostgreSQL URL |
+| `JWT_SECRET` | Prod | Long random secret for HS256 JWT signing |
+| `CORS_ORIGINS` | Yes | Comma-separated allowed frontend origins |
+| `FRONTEND_URL` | Yes | Public SPA URL (used in password reset links) |
+| `GROQ_API_KEY` | Optional | Enables Groq LLM (`openai/gpt-oss-120b`); guided fallback if unset |
+| `GROQ_MODEL` | Optional | Defaults to `openai/gpt-oss-120b` |
+| `EMBEDDING_PROVIDER` | Optional | `auto` (default), `local`, `openai`, or `ollama` |
+| `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` | Optional | Only needed for external embeddings |
+| `VECTOR_STORE_BACKEND` | Optional | `auto` (prefers `pgvector`), `pgvector`, or `json_sql` |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` / `DB_STATEMENT_CACHE_SIZE` | Optional | Defaults `5` / `5` / `0` (PgBouncer safe) |
+| `RATE_LIMIT_ENABLED` | Optional | Defaults `true` (per-IP sliding window) |
+| `LOG_JSON` | Optional | Structured JSON logs (`true` in production) |
+| `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Optional | Outbound password-reset emails |
+| `VITE_API_BASE_URL` | Frontend | Backend API base URL (e.g., `http://localhost:8000/api/v1`) |
 
-### Frontend (`frontend/.env.local`)
-
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `VITE_API_BASE_URL` | No | Defaults to `http://localhost:8000/api/v1`. |
-
-> Never commit `.env` or `.env.local`. Only `.env.example` files are tracked.
+See [`.env.example`](.env.example), [`backend/.env.example`](backend/.env.example), and [`frontend/.env.example`](frontend/.env.example).
 
 ---
 
-## Available scripts
+## 10. Testing and Evaluation
 
-### Frontend (`frontend/`)
+```bash
+# Backend tests & lint
+.\backend\.venv\Scripts\python.exe -m pytest backend\tests
+.\backend\.venv\Scripts\python.exe -m ruff check backend
 
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Start Vite on port 5173. |
-| `npm run build` | Type-check and build production assets into `dist/`. |
-| `npm run preview` | Serve the production build on port 4173. |
-| `npm run typecheck` | `tsc -b` with no emit. |
-| `npm run test` | Run Vitest once. |
-| `npm run test:watch` | Run Vitest in watch mode. |
-
-### Backend (`backend/`)
-
-| Command | Description |
-| --- | --- |
-| `uvicorn app.main:app --reload --port 8000` | Development server. |
-| `python -m pytest` | Run the backend test suite. |
-| `ruff check .` | Lint (Ruff config in `pyproject.toml`). |
-| `alembic upgrade head` | Apply pending migrations (`ALEMBIC_DATABASE_URL` or `DATABASE_URL`). |
-| `alembic downgrade base` | Roll the schema all the way back. |
-| `alembic current` | Show the applied revision. |
-| `alembic revision --autogenerate -m "..."` | Draft a new revision from model changes. |
-| `python -m scripts.seed_students --count 25` | Wipe all DB data and seed sample student accounts (`student01@example.com`..`student25@example.com` / `StudentPass123!`). |
-
----
-
-## Testing
-
-**Backend** — run against an isolated SQLite database with real
-registration/login flows:
-
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m pytest
-```
-
-Coverage includes health/readiness, Prometheus & JSON metrics (including Groq token
-usage), registration and login, token validation, password change/reset, account
-deletion, profile ownership, resume validation/analysis/download, curated and live
-job feeds, hybrid matching & application tracking, skill gaps, Groq resilience
-(rate limits, timeouts, invalid JSON, streaming usage), RAG chunking/embeddings/
-retrieval/grounding, `pgvector` SQL generation, conversation CRUD & user isolation,
-resume improvement anti-fabrication rules, roadmap generate/update/delete, calendar
-validation/reminders/`.ics` export and analytics, Week 5 skill classification,
-anti-keyword-inference, verified course catalog, dynamic progress updates,
-roadmap regeneration, invalid LLM fallbacks, plus the SQL splitter used by
-migrations (**80 tests total**).
-
-**Frontend** — **15 tests** with Vitest + React Testing Library:
-
-```powershell
+# Frontend typecheck, tests & production build
 cd frontend
+npm run typecheck
 npm run test
+npm run build
 ```
 
-Coverage includes the landing page, 404 route, protected-route redirect, login
-validation, successful sign-in and dashboard rendering, sidebar navigation, the
-profile header, assistant streaming, markdown tables, job cards & hybrid match modal,
-conversation history sidebar, RAG source citations, Resume Improver tab, Week 5
-Skill Gap proficiency confirmation & Dynamic Roadmap topic completion, and job
-source / calendar export controls.
+**Latest Verified Results (2026-12-24):**
+- Backend `pytest`: **88 / 88 passed** · `ruff`: **0 errors**
+- Frontend `vitest`: **17 / 17 passed** · `tsc -b`: **0 errors** · `vite build`: **passed**
+- Live Neon DB: **connected** (`0007_smart_calendar_week6`, `pgvector=True`, `23` tables, `101` courses, `12` jobs)
+- Live Groq API: **connected** (`openai/gpt-oss-120b`, `2.03s`, `114` tokens)
+- Offline RAG Retrieval (`8` docs, `8` queries, `hashed-ngram-v1-256`): **Precision@1 = 0.625**, **Recall@3 = 0.875**, **MRR = 0.729**, **3.07 ms** avg latency
+- Resume Extraction (`3` synthetic personas): **Contact accuracy = 1.000 (9/9)**, **Skill recall = 1.000 (18/18)**, **ATS determinism = 1.000 (3/3)**
 
-**Full check before shipping:**
-
-```powershell
-cd backend; .\.venv\Scripts\python.exe -m pytest
-cd ..\frontend; npm run typecheck; npm run test; npm run build
-```
+Full details: [Testing Results](docs/TESTING_RESULTS.md) · [AI & RAG Evaluations](docs/EVALS.md) · [Live Student-Perspective LLM Eval](LLM_EVAL_REPORT.md)
 
 ---
 
-## Continuous integration
+## 11. Documentation Index
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pushes to `main`
-and on every pull request:
-
-| Job | Checks |
-| --- | --- |
-| Backend | `ruff check .` and `pytest` on Python 3.13. |
-| Frontend | `npm ci`, type-check, Vitest and the production build on Node 24. |
-| Migrations | `upgrade head` → `downgrade base` → `upgrade head` against PostgreSQL 17. |
-| Docker | Builds the API and web images without pushing. |
-
-Concurrency cancels superseded runs on the same branch. No workflow requires
-secrets, so pull requests from forks are safe to run.
-
----
-
-## How features work
-
-### Authentication
-
-- Accounts live in the `users` table in Neon. Passwords are stored as salted
-  Argon2 hashes; plaintext is never persisted.
-- `POST /auth/register` and `POST /auth/login` return a signed HS256 access token
-  and the account profile.
-- Axios stores the token in `localStorage` and attaches
-  `Authorization: Bearer <access_token>` to every API call.
-- The backend verifies the signature, issuer, audience and expiry, then resolves a
-  `CurrentUser`. Missing or invalid tokens return `401`; protected UI routes
-  redirect to `/login` and preserve the attempted path.
-- `POST /auth/change-password` requires the current password.
-  `POST /auth/forgot-password` creates a single-use, hashed reset token. When SMTP
-  is configured the link is emailed; otherwise development environments log it and
-  return it so the flow can be completed locally.
-- `DELETE /auth/me` permanently deletes the signed-in account and cascades to the
-  profile, resumes, resume files, roadmaps, and calendar events.
-- Registration also creates the user's profile in the same transaction.
-
-### Resume analysis
-
-- Upload is streamed to the API and size-limited **before** parsing.
-- Supported: `.pdf`, `.docx`, `.txt`, `.md`, up to 5 MB.
-- Extraction runs in memory; when a database is configured, the analysis metadata,
-  extracted text, and original file bytes (`resume_files`) are persisted so users
-  can download the original file via `GET /resumes/{id}/download`.
-- Scoring uses deterministic ATS heuristics: required sections, contact details,
-  keyword coverage against the target role, readability/word count, and skill
-  matches. The UI shows strengths, prioritised suggestions and detected skills.
-- With a database, each analysis is saved and appears in history and analytics.
-
-### Job recommendations
-
-- Supports both curated sample roles (`source=curated`, default) and an optional
-  live remote feed (`source=live`, backed by `LIVE_JOBS_FEED_URL` with TTL caching
-  and automatic fallback to curated roles if unreachable).
-- Match score combines required/preferred skill overlap and level; filters cover
-  search, level, remote-only and a skill override.
-- If no `skills` query is supplied, the backend uses the signed-in user's profile
-  skills (when a database is available).
-
-### Skill gaps and dynamic learning planner (Week 5)
-
-- `/api/v1/planner/skills/analysis` compares target role or selected `Job` requirements
-  against user-confirmed `skill_assessments`, profile skills, and resume keyword signals,
-  classifying skills into `strong`, `intermediate`, `beginner`, or `missing`. Resume and
-  profile keywords alone are capped at `beginner` (`unverified`) until confirmed via
-  `PUT /api/v1/planner/skills/assessments`.
-- Verified learning resources (`docs`, `course`, `youtube`, `tutorial`, `project`) are
-  seeded into `public.courses` (101 verified HTTPS links on live Neon) and served via
-  `GET /api/v1/planner/courses`. AI outputs never invent courses or URLs.
-- `POST /api/v1/planner/roadmaps/generate` creates versioned `learning_roadmaps` and
-  weekly `roadmap_modules` with daily tasks, practical exercises, project milestones, and
-  verified course cards. Completing a topic via `PATCH .../topics/{topic_key}` updates
-  `user_progress`, deterministically recalculates progress and readiness score, promotes
-  covered skills, adjusts future module priorities, and provides optional contextual tips.
-- Legacy `/api/v1/skills/*` and `/api/v1/roadmaps/*` routes remain available for backward
-  compatibility.
-
-### Assistant, RAG, and Resume Improver
-
-- Supports both standard JSON (`POST /assistant/chat`) and Server-Sent Events
-  streaming (`POST /assistant/chat/stream`) with persisted conversation threads
-  (`chat_conversations`, `chat_messages`), auto-titles, rename, delete, and strict
-  per-user ownership checks.
-- Automatically retrieves top-K career context chunks via the RAG pipeline (profile,
-  resume, ATS breakdown, skill gaps, roadmap, job matches, saved jobs, applications,
-  and any pasted job description), injects numbered citations (`[S1]`, `[S2]`, ...),
-  and returns collapsible `sources` in both JSON and SSE responses.
-- With `GROQ_API_KEY`, the backend streams from the configured Groq model via
-  `GroqService` and records prompt/completion/total token usage. Without a key (or
-  if Groq is unavailable), a deterministic guided advisor covers all core career
-  coaching intents with grounded citations.
-- The **Resume Improver** tab (`POST /assistant/resume-improve`) rewrites, fixes
-  grammar, upgrades achievement bullets, aligns keywords, and polishes project
-  descriptions via Groq structured JSON (or guided fallback) while enforcing strict
-  anti-fabrication rules—separating verified `added_keywords` from unverified
-  `suggested_keywords` and never inventing metrics or experience.
-
-### Calendar and analytics
-
-- Events are user-scoped with server-side date, time-order, and reminder validation.
-- Supports configurable `reminder_minutes`, an upcoming reminders endpoint
-  (`GET /calendar/reminders`), and standard iCalendar export with `VALARM`
-  reminders (`GET /calendar/events/export.ics`).
-- Analytics aggregates resume scores, roadmap completion, event activity, skill
-  categories and profile completion into one dashboard payload.
-
-### Observability
-
-- Every response includes `X-Request-ID` and `X-Process-Time-Ms`.
-- Unhandled server errors are logged with `request_id` and return a structured
-  `500` (`code: "internal_error"`).
-- `GET /metrics` exposes Prometheus text metrics (`http_requests_total`,
-  `http_request_duration_ms_*`, `http_errors_total`, `assistant_replies_total`,
-  `process_uptime_seconds`), and `GET /api/v1/health/metrics` returns a JSON
-  summary.
-
----
-
-## Design decisions
-
-- **Monorepo, clear boundaries**: the frontend talks to the API through one typed
-  client (`src/lib/career-api.ts`); the backend keeps routers thin and logic in
-  services.
-- **One database**: Neon stores accounts, reset tokens and all application data.
-  Foreign keys (`profiles.id → users.id`, `password_reset_tokens.user_id →
-  users.id`) keep ownership consistent and cascade on deletion.
-- **First-party authentication**: the API owns password hashing, sessions and
-  reset tokens, so no third-party identity provider is required.
-- **Graceful degradation**: missing database configuration produces explicit,
-  actionable screens and `503`s instead of crashes. No feature pretends to save
-  data when it cannot.
-- **No hardcoded secrets**: everything comes from environment variables; only
-  examples are committed.
-- **Deterministic core**: resume scoring and guided advice are reproducible and
-  testable. The LLM is an optional enhancement, not a dependency.
-- **Reusable UI**: shared layout, state components (`PageLoader`, `PageError`,
-  `EmptyState`), `StatCard`, `ScoreRing`, and shadcn-style primitives keep pages
-  consistent.
-- **Accessible navigation**: semantic landmarks, labelled controls, keyboard-first
-  dialogs and visible focus states.
-
----
-
-## Known limitations
-
-- **Live job feed** defaults to a public remote feed (`LIVE_JOBS_FEED_URL`) and
-  falls back to curated sample roles when offline or unreachable.
-- **Resume file storage** stores uploaded files in PostgreSQL (`resume_files`,
-  capped by `MAX_RESUME_SIZE_MB`) rather than external object storage.
-- **Password-reset email and calendar reminders** — without SMTP settings,
-  reset links are available only in development logs/responses, and calendar
-  reminders surface in-app and via `.ics` `VALARM` exports rather than push/email
-  background jobs.
-- **Single-user scope**: API ownership checks isolate users, but there
-  are no teams, sharing or admin roles yet.
-- **No rate limiting** on API routes; add it at the gateway before production.
-- **Assistant quality** depends on the optional Groq key; the guided mode is
-  intentionally conservative.
-- **Stateless tokens**: signing out discards the client token, but an already
-  issued token remains valid until it expires. Shorten
-  `ACCESS_TOKEN_EXPIRE_MINUTES` or add a revocation list if needed.
-- **Operations**: containers, CI, structured logs, `/metrics`, and health checks
-  are in place, while external deployment targets and Playwright browser tests
-  remain environment-dependent.
-
----
-
-## Troubleshooting
-
-| Symptom | Likely cause | Fix |
+| Document | Formats | Description |
 | --- | --- | --- |
-| API fails to start in production | `JWT_SECRET` missing | Set a long random `JWT_SECRET`. |
-| Login returns `401` | Wrong email/password or expired token | Sign in again; reset the password if needed. |
-| API returns `503 database_unavailable` | `DATABASE_URL` unset or wrong | Set the Neon pooled connection string in `backend/.env`. |
-| `password authentication failed` | Wrong DB password or URL-encoding | Copy the connection string from Neon and URL-encode special characters. |
-| `SSL connection has been closed unexpectedly` | Neon suspended idle compute and the pooled connection went stale | `pool_pre_ping` is enabled; retry, and check the Neon project is active. |
-| CORS error in the browser | Origin not allowed | Add your frontend origin to `CORS_ORIGINS`. |
-| Resume upload rejected | Unsupported extension, empty file or over 5 MB | Use PDF/DOCX/TXT/MD under `MAX_RESUME_SIZE_MB`. |
-| Roadmap says “Preview only” | Persistence unavailable | Configure the database; previews still work. |
-| Health status is `degraded` | DB or auth not configured | Read the `components` object in `/health`. |
+| System Architecture | [MD](docs/ARCHITECTURE.md) · [TXT](docs/ARCHITECTURE.txt) · [MMD](docs/diagrams/system-architecture.mmd) | Layers, diagrams, ER schema, module design |
+| RAG Pipeline | [MD](docs/RAG_PIPELINE.md) · [TXT](docs/RAG_PIPELINE.txt) · [MMD](docs/diagrams/rag-pipeline.mmd) | Ingestion → embeddings → `pgvector` → Groq |
+| User Workflow | [MD](docs/USER_WORKFLOW.md) · [TXT](docs/USER_WORKFLOW.txt) · [MMD](docs/diagrams/user-workflow.mmd) | 17-step journey, sequence diagram, feedback loops |
+| Testing Results | [MD](docs/TESTING_RESULTS.md) · [TXT](docs/TESTING_RESULTS.txt) | Test execution matrix & security checks |
+| AI & RAG Evaluations | [MD](docs/EVALS.md) · [TXT](docs/EVALS.txt) | Measured metrics, methodology & limitations |
+| API Reference | [MD](docs/api.md) | All `/api/v1/*` endpoints & contracts |
+| Database Schema | [MD](docs/database.md) | Tables, indexes, constraints & queries |
+| Deployment Guide | [MD](docs/deployment.md) | Vercel + Render/Railway + Neon runbook |
+| Known Issues | [MD](docs/KNOWN_ISSUES.md) | Open advisories & technical limitations |
+| Project Structure | [MD](docs/PROJECT_STRUCTURE.md) | Annotated repository tree |
+| Final Audit Report | [MD](docs/FINAL_AUDIT_REPORT.md) | Full audit summary & fixes applied |
+
+Weekly milestone reports: [Week 1](WEEK1_REPORT.md) · [Week 2](WEEK2_REPORT.md) · [Week 3](WEEK3_REPORT.md) · [Week 4](WEEK4_REPORT.md) · [Week 5](WEEK5_REPORT.md) · [Final Week 6](FINAL_REPORT.md)
 
 ---
 
-## More documentation
+## 12. Deployment
 
-- [Architecture](docs/architecture.md)
-- [API reference](docs/api.md)
-- [Database schema](docs/database.md)
-- [Week 1 report](WEEK1_REPORT.md)
-- [Week 2 report](WEEK2_REPORT.md)
-- [Week 3 report](WEEK3_REPORT.md)
-- [Week 4 report](WEEK4_REPORT.md)
-- [Week 5 report](WEEK5_REPORT.md)
-- [RAG pipeline guide](RAG_PIPELINE.txt)
+- **Frontend:** Vercel using [`frontend/vercel.json`](frontend/vercel.json) (Root Directory: `frontend`, set `VITE_API_BASE_URL`).
+- **Backend:** Render Blueprint ([`render.yaml`](render.yaml)) or Railway ([`backend/railway.json`](backend/railway.json)) with `preDeployCommand: alembic upgrade head` and health check `/health/live`.
+- **Database:** Existing **Neon PostgreSQL** instance (already migrated to `0007_smart_calendar_week6`).
+
+Step-by-step guide: [docs/deployment.md](docs/deployment.md).
 
 ---
 
-Built progressively across Weeks 1–5: first-party auth and Neon persistence (Week 1),
-hardening, Alembic, Docker, CI and streaming (Week 2), hybrid AI job matching and
-application tracking (Week 3), RAG-grounded career coaching, persistent
-conversations, and anti-fabrication resume improvement (Week 4), and classified
-skill gap analysis, verified course planning, and dynamic learning roadmaps (Week 5).
+## 13. Future Improvements
+
+- Switch `EMBEDDING_PROVIDER` from `local` to a neural embedding model (`openai` / `ollama`) and add a cross-encoder reranker stage.
+- Move rate limiting from in-process memory to Redis for multi-replica deployments.
+- Add an optional OCR fallback for scanned/image-only PDF resumes.
+- Curate a labeled `(profile, job)` dataset to benchmark job recommendation nDCG / Precision@K.
+- Add automated Playwright browser visual regression tests and continuous CI LLM-judge evaluations.
+
+---
+
+## 14. Author & Repository
+
+- **GitHub Repository:** [AnishSonar1234/AllLearner](https://github.com/AnishSonar1234/AllLearner)

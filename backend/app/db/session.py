@@ -40,7 +40,18 @@ def get_engine() -> AsyncEngine | None:
             "future": True,
         }
         if not url.startswith("sqlite"):
-            engine_kwargs.update({"pool_recycle": 1800, "pool_size": 5, "max_overflow": 5})
+            engine_kwargs.update(
+                {
+                    "pool_recycle": max(60, settings.db_pool_recycle_seconds),
+                    "pool_size": max(1, settings.db_pool_size),
+                    "max_overflow": max(0, settings.db_max_overflow),
+                    "pool_timeout": max(5, settings.db_pool_timeout_seconds),
+                }
+            )
+            if url.startswith("postgresql+asyncpg://"):
+                engine_kwargs["connect_args"] = {
+                    "statement_cache_size": max(0, settings.db_statement_cache_size),
+                }
         _engine = create_async_engine(url, **engine_kwargs)
     return _engine
 
